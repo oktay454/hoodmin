@@ -89,9 +89,9 @@ enum ConfigAction {
 		public_origin: String,
 		#[arg(long, default_value = "127.0.0.1:3080")]
 		listen: std::net::SocketAddr,
-		/// Güvenilir Nginx kaynak IP'si; birden çok kez verilebilir.
+		/// Güvenilir vekil IP'si veya CIDR ağı; birden çok kez verilebilir.
 		#[arg(long = "trusted-proxy", conflicts_with = "clear_trusted_proxies")]
-		trusted_proxies: Vec<std::net::IpAddr>,
+		trusted_proxies: Vec<crate::config::TrustedProxy>,
 		/// Kayıtlı güvenilir vekil listesini temizle.
 		#[arg(long)]
 		clear_trusted_proxies: bool,

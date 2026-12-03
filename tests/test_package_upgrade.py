@@ -72,7 +72,7 @@ def live_dumps():
 		except OSError:pass
 	return False
 def policy(admin):
-	private(POLICY,json.dumps({'admin_url_file':str(admin) if admin else None,'backup_directory':str(BACKUPS),'attempt_timeout_seconds':60,'retry_seconds':1}))
+	private(POLICY,json.dumps({'admin_url':admin.read_text().strip() if admin else None,'backup_directory':str(BACKUPS),'attempt_timeout_seconds':60,'retry_seconds':1}))
 def restart_worker():
 	# Fault injection intentionally starts more often than the normal systemd rate limit.
 	run('systemctl','reset-failed','hoodmin-upgrade');run('systemctl','restart','hoodmin-upgrade')

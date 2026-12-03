@@ -19,7 +19,7 @@ pub struct Settings {
 	pub master_key_file: PathBuf,
 	pub public_origin: String,
 	pub listen: SocketAddr,
-	pub trusted_proxies: Vec<IpAddr>,
+	pub trusted_proxies: Vec<TrustedProxy>,
 }
 impl Default for Settings {
 	fn default() -> Self {
@@ -46,7 +46,6 @@ impl Settings {
 			.map_err(|_| anyhow::anyhow!("Yapılandırma JSON biçimi geçersiz."))
 	}
 	pub fn validate(&self) -> Result<()> {
-		self.validate_listen(self.listen)?;
 		validate_origin(&self.public_origin)?;
 		self.backup.validate()?;
 		ensure!(
@@ -56,21 +55,6 @@ impl Settings {
 		if let Some(url) = &self.database_url {
 			database_options(url)?;
 		}
-		Ok(())
-	}
-	pub fn validate_listen(&self, listen: SocketAddr) -> Result<()> {
-		ensure!(
-			self.trusted_proxies.len() <= 64
-				&& self.trusted_proxies.iter().all(|ip| {
-					let ip = normalize_ip(*ip);
-					!ip.is_unspecified() && !ip.is_multicast()
-				}),
-			"Güvenilir vekiller en fazla 64 adet tekil IP adresi olmalı."
-		);
-		ensure!(
-			normalize_ip(listen.ip()).is_loopback() || !self.trusted_proxies.is_empty(),
-			"Ağ üzerinde dinlemek için trusted_proxies alanına Nginx'in kaynak IP adresini ekleyin."
-		);
 		Ok(())
 	}
 	pub fn db(&self) -> Result<&str> {
@@ -89,6 +73,38 @@ impl Settings {
 		);
 		ensure!(metadata.len() <= 16384, "Anahtar dosyası çok büyük.");
 		crate::crypto::Vault::from_bytes(&std::fs::read(&self.master_key_file)?)
+	}
+}
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum TrustedProxy {
+	Address(IpAddr),
+	Network(ipnet::IpNet),
+}
+impl FromStr for TrustedProxy {
+	type Err = ipnet::AddrParseError;
+	fn from_str(value: &str) -> std::result::Result<Self, Self::Err> {
+		match value.parse() {
+			Ok(ip) => Ok(Self::Address(ip)),
+			Err(_) => value.parse().map(Self::Network),
+		}
+	}
+}
+impl TrustedProxy {
+	pub fn contains(&self, peer: IpAddr) -> bool {
+		let peer = normalize_ip(peer);
+		match self {
+			Self::Address(ip) => normalize_ip(*ip) == peer,
+			Self::Network(ipnet::IpNet::V6(network))
+				if network.prefix_len() >= 96 && network.addr().to_ipv4_mapped().is_some() =>
+			{
+				match peer {
+					IpAddr::V4(ip) => network.contains(&ip.to_ipv6_mapped()),
+					IpAddr::V6(_) => false,
+				}
+			}
+			Self::Network(network) => network.contains(&peer),
+		}
 	}
 }
 pub fn normalize_ip(ip: IpAddr) -> IpAddr {
@@ -180,19 +196,76 @@ pub fn redact(error: &anyhow::Error, database_url: Option<&str>) -> String {
 mod tests {
 	use super::*;
 	#[test]
-	fn network_listener_requires_explicit_proxy_ips() {
+	fn network_listener_does_not_require_trusted_proxies() {
 		let mut settings = Settings::default();
 		assert!(settings.validate().is_ok());
 		settings.listen = "192.0.2.20:3080".parse().unwrap();
-		assert!(settings.validate().is_err());
+		assert!(settings.validate().is_ok());
 		settings.trusted_proxies = vec!["192.0.2.10".parse().unwrap()];
 		assert!(settings.validate().is_ok());
 		settings.listen = "0.0.0.0:3080".parse().unwrap();
 		assert!(settings.validate().is_ok());
-		settings.trusted_proxies = vec!["0.0.0.0".parse().unwrap()];
-		assert!(settings.validate().is_err());
-		settings.trusted_proxies = vec!["ff02::1".parse().unwrap()];
-		assert!(settings.validate().is_err());
+		settings.trusted_proxies = vec!["0.0.0.0/0".parse().unwrap(); 128];
+		settings.trusted_proxies.push("::/0".parse().unwrap());
+		assert!(settings.validate().is_ok());
+	}
+	#[test]
+	fn proxy_ranges_preserve_ip_compatibility_and_match_boundaries() {
+		for (network, first, last, outside) in [
+			(
+				"192.0.2.10",
+				"192.0.2.10",
+				"::ffff:192.0.2.10",
+				"192.0.2.11",
+			),
+			(
+				"192.0.2.0/24",
+				"192.0.2.0",
+				"::ffff:192.0.2.255",
+				"192.0.3.0",
+			),
+			(
+				"::ffff:192.0.2.0/120",
+				"192.0.2.0",
+				"::ffff:192.0.2.255",
+				"192.0.3.0",
+			),
+			("2001:db8::/126", "2001:db8::", "2001:db8::3", "2001:db8::4"),
+			("192.0.2.10/32", "192.0.2.10", "192.0.2.10", "192.0.2.11"),
+			(
+				"2001:db8::1/128",
+				"2001:db8::1",
+				"2001:db8::1",
+				"2001:db8::2",
+			),
+			("0.0.0.0/0", "0.0.0.0", "255.255.255.255", "2001:db8::1"),
+			(
+				"::/0",
+				"::",
+				"ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff",
+				"192.0.2.10",
+			),
+		] {
+			let proxy: TrustedProxy = network.parse().unwrap();
+			assert!(proxy.contains(first.parse().unwrap()), "{network}: {first}");
+			assert!(proxy.contains(last.parse().unwrap()), "{network}: {last}");
+			assert!(
+				!proxy.contains(outside.parse().unwrap()),
+				"{network}: {outside}"
+			);
+			let encoded = serde_json::to_string(&proxy).unwrap();
+			let decoded: TrustedProxy = serde_json::from_str(&encoded).unwrap();
+			assert!(decoded.contains(first.parse().unwrap()));
+		}
+		for invalid in ["192.0.2.0/33", "2001:db8::/129", "invalid", "192.0.2.0/-1"] {
+			assert!(invalid.parse::<TrustedProxy>().is_err());
+			assert!(
+				serde_json::from_value::<Settings>(serde_json::json!({
+					"trusted_proxies": [invalid]
+				}))
+				.is_err()
+			);
+		}
 	}
 	#[test]
 	fn remote_database_requires_verified_tls() {

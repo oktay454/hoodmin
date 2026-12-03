@@ -187,8 +187,42 @@ http {{
 	cli('database', 'init', '--admin-url-file', admin_file)
 	admin_upgrade=private(WORK/'upgrade-admin.url',admin_url.replace('/postgres?','/hoodmin?'))
 	cli('upgrade','--configure','--admin-url-file',admin_upgrade)
+	policy_path = PATHS[0] / 'upgrade.json'
+	policy = json.loads(policy_path.read_text())
+	check(policy['admin_url'] == admin_upgrade.read_text() and 'admin_url_file' not in policy,
+		'Upgrade configure imports the administrator URL into the protected policy')
+	admin_upgrade.unlink()
+	cli('upgrade','--configure')
 	cli('upgrade')
 	check(json.loads(cli('upgrade','--status').stdout)['phase']=='ready','Upgrade worker validates current schema before API readiness')
+	check(run(['runuser','-u','hoodmin','--','cat',policy_path],expected=1).returncode != 0,
+		'Web account cannot read the inline upgrade administrator credentials')
+	legacy = private(WORK / 'legacy-upgrade.url', policy['admin_url'])
+	legacy_policy = dict(policy)
+	legacy_policy['admin_url_file'] = str(legacy)
+	del legacy_policy['admin_url']
+	private(policy_path, json.dumps(legacy_policy))
+	cli('upgrade')
+	converted = json.loads(policy_path.read_text())
+	check(converted['admin_url'] == policy['admin_url'] and 'admin_url_file' not in converted,
+		'Legacy administrator file reference is imported atomically into upgrade.json')
+	legacy.unlink()
+	cli('upgrade')
+	check(json.loads(cli('upgrade','--status').stdout)['phase']=='ready',
+		'Upgrade remains ready after both imported administrator files are removed')
+	proxy_config = WORK / 'proxy-config.json'
+	proxy_command = [BINARIES[1], '--config', proxy_config, 'config', 'set',
+		'--database-url-file', app_file, '--public-origin', ORIGIN, '--listen', '0.0.0.0:3080',
+		'--key-file', WORK / 'proxy-master.key']
+	proxies = ['10.0.3.0/24', '2001:db8::/64', '192.0.2.10']
+	arguments = [value for proxy in proxies for value in ['--trusted-proxy', proxy]]
+	run(proxy_command + arguments, env=ENV)
+	summary = json.loads(run([BINARIES[1], '--config', proxy_config, 'config', 'show'], env=ENV).stdout)
+	check(summary['trusted_proxies'] == proxies, 'CLI stores mixed IPv4/IPv6 CIDRs and individual IPs')
+	run(proxy_command + ['--clear-trusted-proxies'], env=ENV)
+	summary = json.loads(run([BINARIES[1], '--config', proxy_config, 'config', 'show'], env=ENV).stdout)
+	check(summary['trusted_proxies'] == [] and summary['listen'] == '0.0.0.0:3080',
+		'CLI clears trusted proxies while keeping a network listener')
 	run(['runuser','-u','hoodmin','--',BINARIES[1],'database','check'],env=ENV)
 	local_config = json.loads(CONFIG.read_text())
 	local_key=Path('/var/lib/hoodmin/local-master.key')

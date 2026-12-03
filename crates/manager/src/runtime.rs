@@ -30,7 +30,7 @@ struct Args {
 	listen: Option<SocketAddr>,
 }
 #[derive(Clone)]
-struct ProxyAccess(Vec<IpAddr>);
+struct ProxyAccess(Vec<crate::config::TrustedProxy>);
 
 async fn proxy_access(
 	State(access): State<ProxyAccess>,
@@ -39,21 +39,18 @@ async fn proxy_access(
 	next: Next,
 ) -> Response {
 	let peer = crate::config::normalize_ip(peer.ip());
-	if !peer.is_loopback()
-		&& !access
-			.0
-			.iter()
-			.any(|ip| crate::config::normalize_ip(*ip) == peer)
-	{
-		return StatusCode::FORBIDDEN.into_response();
-	}
-	let client = request
-		.headers()
-		.get("x-real-ip")
-		.and_then(|value| value.to_str().ok())
-		.and_then(|value| value.parse::<IpAddr>().ok())
-		.map(crate::config::normalize_ip)
-		.unwrap_or(peer);
+	let trusted = peer.is_loopback() || access.0.iter().any(|proxy| proxy.contains(peer));
+	let client = if trusted {
+		request
+			.headers()
+			.get("x-real-ip")
+			.and_then(|value| value.to_str().ok())
+			.and_then(|value| value.parse::<IpAddr>().ok())
+			.map(crate::config::normalize_ip)
+			.unwrap_or(peer)
+	} else {
+		peer
+	};
 	let headers = request.headers_mut();
 	for name in [
 		"forwarded",
@@ -83,7 +80,6 @@ pub async fn run() -> Result<()> {
 	let args = Args::parse();
 	let settings = Settings::load(&args.config).unwrap_or_default();
 	let listen = args.listen.unwrap_or(settings.listen);
-	settings.validate_listen(listen)?;
 	let access = ProxyAccess(settings.trusted_proxies.clone());
 	let listener = tokio::net::TcpListener::bind(listen).await?;
 	let runtime = Runtime {
@@ -285,7 +281,7 @@ mod tests {
 		http::HeaderMap,
 	};
 
-	fn app() -> Router {
+	fn app(proxies: &[&str]) -> Router {
 		Router::new()
 			.route(
 				"/",
@@ -302,7 +298,7 @@ mod tests {
 				}),
 			)
 			.layer(middleware::from_fn_with_state(
-				ProxyAccess(vec!["192.0.2.10".parse().unwrap()]),
+				ProxyAccess(proxies.iter().map(|value| value.parse().unwrap()).collect()),
 				proxy_access,
 			))
 	}
@@ -329,17 +325,21 @@ mod tests {
 
 	#[tokio::test]
 	async fn untrusted_peer_cannot_claim_a_proxy_address() {
-		let response = app()
+		let response = app(&["192.0.2.10"])
 			.oneshot(request("198.51.100.20:54321", Some("192.0.2.10")))
 			.await
 			.unwrap();
-		assert_eq!(response.status(), StatusCode::FORBIDDEN);
+		assert_eq!(response.status(), StatusCode::OK);
+		assert_eq!(
+			to_bytes(response.into_body(), 128).await.unwrap(),
+			"198.51.100.20"
+		);
 	}
 
 	#[tokio::test]
 	async fn trusted_proxy_supplies_one_valid_client_ip() {
 		for peer in ["192.0.2.10:54321", "[::ffff:192.0.2.10]:54321"] {
-			let response = app()
+			let response = app(&["192.0.2.10"])
 				.oneshot(request(peer, Some("198.51.100.5")))
 				.await
 				.unwrap();
@@ -354,7 +354,7 @@ mod tests {
 	#[tokio::test]
 	async fn invalid_forwarded_client_falls_back_to_socket_peer() {
 		for client in [None, Some("invalid"), Some("198.51.100.5, 192.0.2.10")] {
-			let response = app()
+			let response = app(&["192.0.2.10"])
 				.oneshot(request("192.0.2.10:54321", client))
 				.await
 				.unwrap();
@@ -368,7 +368,7 @@ mod tests {
 	#[tokio::test]
 	async fn local_proxy_and_health_probes_keep_working() {
 		for peer in ["127.0.0.1:54321", "[::1]:54321", "[::ffff:127.0.0.1]:54321"] {
-			let response = app()
+			let response = app(&[])
 				.oneshot(request(peer, Some("198.51.100.5")))
 				.await
 				.unwrap();
@@ -382,7 +382,38 @@ mod tests {
 
 	#[tokio::test]
 	async fn missing_socket_identity_fails_closed() {
-		let response = app().oneshot(Request::new(Body::empty())).await.unwrap();
+		let response = app(&[]).oneshot(Request::new(Body::empty())).await.unwrap();
 		assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
+	}
+
+	#[tokio::test]
+	async fn cidr_trusts_headers_only_for_peers_inside_the_network() {
+		for (peer, expected) in [
+			("192.0.2.42:54321", "198.51.100.5"),
+			("[::ffff:192.0.2.42]:54321", "198.51.100.5"),
+			("192.0.3.42:54321", "192.0.3.42"),
+			("[2001:db8::42]:54321", "198.51.100.5"),
+			("[2001:db9::42]:54321", "2001:db9::42"),
+		] {
+			let response = app(&["192.0.2.0/24", "2001:db8::/64"])
+				.oneshot(request(peer, Some("198.51.100.5")))
+				.await
+				.unwrap();
+			assert_eq!(response.status(), StatusCode::OK);
+			assert_eq!(to_bytes(response.into_body(), 128).await.unwrap(), expected);
+		}
+	}
+
+	#[tokio::test]
+	async fn empty_proxy_list_uses_the_actual_remote_ip() {
+		let response = app(&[])
+			.oneshot(request("198.51.100.20:54321", Some("192.0.2.10")))
+			.await
+			.unwrap();
+		assert_eq!(response.status(), StatusCode::OK);
+		assert_eq!(
+			to_bytes(response.into_body(), 128).await.unwrap(),
+			"198.51.100.20"
+		);
 	}
 }

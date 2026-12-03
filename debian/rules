@@ -32,6 +32,10 @@ override_dh_auto_install:
 override_dh_installsystemd:
 	dh_installsystemd --no-start --no-enable hoodmin.service hoodmin-upgrade.service
 
+override_dh_fixperms:
+	dh_fixperms
+	chmod 0600 debian/hoodmin/etc/hoodmin/upgrade.json
+
 override_dh_auto_clean:
 
 # Preserve Markdown filenames so links work in the installed handbook.

@@ -1,3 +1,14 @@
+hoodmin (0.5.2-1~deb13u1) unstable; urgency=medium
+
+  * Accept IPv4/IPv6 proxy CIDRs alongside individual addresses.
+  * Allow network listeners and direct clients without a proxy allowlist.
+  * Trust client IP headers only from loopback or configured proxy networks.
+  * Clarify initial database setup and upgrade administrator connections.
+  * Store upgrade administrator connection in the protected upgrade policy,
+    importing existing file references once during upgrade.
+
+ -- Hoodmin maintainers <vpn@oktayaktogan.com.tr>  Thu, 03 Dec 2026 13:00:00 +0300
+
 hoodmin (0.5.1-1~deb13u1) unstable; urgency=medium
 
   * Allow network listeners with explicit trusted reverse-proxy addresses.

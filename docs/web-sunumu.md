@@ -16,7 +16,13 @@ Nginx ve Certbot paket için isteğe bağlıdır (`Suggests`); Hoodmin kurulumu 
 "public_origin": "https://hoodmin.example.com"
 ```
 
-Varsayılan dinleyici `127.0.0.1:3080` kalır. Loopback dışındaki bir adres veya `0.0.0.0:3080` seçildiğinde boş olmayan `trusted_proxies` gerekir. Liste CIDR değil, açık IPv4/IPv6 adresleri içerir. Yalnız listedeki soket kaynak IP'leri ve yerel loopback bağlantıları kabul edilir; diğerleri HTTP 403 alır. İstemci IP'si yalnız bu güvenilir bağlantılardan gelen geçerli `X-Real-IP` başlığından alınır; başlık yoksa veya geçersizse soket IP'si kullanılır. Diğer vekil başlıkları uygulamaya aktarılmaz.
+Varsayılan dinleyici `127.0.0.1:3080` kalır. Loopback dışındaki bir adres veya `0.0.0.0:3080` için `trusted_proxies` tanımlamak zorunlu değildir. Alan atlanabilir veya `[]` olabilir; doğrudan bağlantılar kabul edilir. Liste bağlantı erişimini kısıtlamaz; yalnız istemci IP başlığına hangi vekiller için güvenileceğini belirler. Tekil IPv4/IPv6 adresleri ve CIDR ağları birlikte kullanılabilir; 64 kayıt sınırı yoktur. Örneğin:
+
+```json
+"trusted_proxies": ["192.0.2.10", "10.0.3.0/24", "2001:db8::/64"]
+```
+
+İstemci IP'si yalnız yerel loopback veya listede eşleşen soket kaynaklarından gelen geçerli `X-Real-IP` başlığından alınır. Diğer bağlantılarda başlık dikkate alınmaz ve gerçek soket IP'si kullanılır. Başlık yoksa veya geçersizse de soket IP'si kullanılır. Diğer vekil başlıkları uygulamaya aktarılmaz. Tüm IPv4/IPv6 kaynaklarını vekil olarak tanımak isterseniz `0.0.0.0/0` ve `::/0` kullanılabilir; bu durumda her kaynak istemci IP başlığı verebilir.
 
 ```bash
 systemctl restart hoodmin.service

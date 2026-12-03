@@ -12,7 +12,7 @@ Uzak PostgreSQL için panelden veritabanı adresine TCP erişimi gerekir. Verita
 
 ```bash
 apt update
-apt install ./hoodmin_0.5.1-1~deb13u1_amd64.deb
+apt install ./hoodmin_0.5.2-1~deb13u1_amd64.deb
 ```
 
 Paket `hoodmin` sistem hesabını, ana anahtar dosyasını ve boş `/etc/hoodmin/hoodmin.json` yapılandırmasını hazırlar. Hizmet kendiliğinden etkinleşmez. Elle başlattığınızda henüz yapılandırılmamış olsa bile HTTP hizmeti ayakta kalır; basit bir kullanılabilirlik mesajı gösterir.
@@ -21,9 +21,15 @@ Nginx ve Certbot isteğe bağlı paketlerdir (`Suggests`); normal APT kurulumund
 
 ## 3. Bağlantı, veritabanı ve ilk hesap
 
-### Bağlantı dizesi neyi gösterir?
+### 3.1. Bağlantı dosyalarını hazırlama
 
-Yerel örnek:
+Kendi kurulumunuza göre **yerel veya uzak** seçeneği izleyin. Dosyaları Hoodmin makinesinde root olarak kendi editörünüzle hazırlayın. Her dosyada tek satır bağlantı dizesi bulunmalıdır; tırnak veya `database_url=` gibi bir önek yazmayın. Parolayı komut satırı argümanına veya kabuk geçmişine koymayın. Yeni dosyaların yalnız root tarafından okunabilmesi için editörü açmadan önce:
+
+```bash
+umask 077
+```
+
+**Yerel PostgreSQL:** `/root/hoodmin-db.url` içeriği:
 
 ```text
 postgresql:///hoodmin?host=/var/run/postgresql&user=hoodmin
@@ -31,26 +37,67 @@ postgresql:///hoodmin?host=/var/run/postgresql&user=hoodmin
 
 `hoodmin` veritabanı adıdır. `host=/var/run/postgresql` aynı makinedeki Unix soketinin dizinidir; DNS kullanılmaz. `user=hoodmin` PostgreSQL rolüdür. Yerel eş kimlik doğrulamasında (peer authentication) sistem hesabı da `hoodmin` olur.
 
-Uzak örnek:
+Yerel soket seçeneğinde iki yönetici bağlantı dosyası gerekmez:
 
-```text
-postgresql://hoodmin:PAROLA@db.example.com:5432/hoodmin?sslmode=verify-full&sslrootcert=/etc/hoodmin/db-ca.crt
+```bash
+chown root:root /root/hoodmin-db.url
+chmod 0600 /root/hoodmin-db.url
 ```
 
-`db.example.com` DNS adı, `5432` port, `/hoodmin` veritabanı, kullanıcı/parola kimlik bilgileridir. Parolanın özel karakterlerini URL kodlamasıyla yazın. TCP bağlantısında `sslmode=verify-full` zorunludur: CA ve sunucu adı doğrulanır. Özel CA kullanıyorsanız açık CA dosyasını Hoodmin hesabının okuyabildiği konuma koyun. Genel güvenilir CA için `sslrootcert` gerekmeyebilir. DNS adı sertifikadaki adla eşleşmelidir; doğrulamayı kapatmayın.
+**Uzak PostgreSQL:** aşağıdaki bağlantıları hazırlayın. `db.example.com` yerine PostgreSQL sunucunuzun DNS adını yazın. `HOODMIN_PAROLASI` uygulama rolünün, `POSTGRES_PAROLASI` PostgreSQL yönetici rolünün parolasıdır; Linux hesabının parolası değildir.
 
-### Ayarı kaydetme
+| Dosya | Kullanıcı / hedef veritabanı | Amaç |
+|---|---|---|
+| `/root/hoodmin-db.url` | `hoodmin` / `hoodmin` | Uygulamanın günlük bağlantısı. |
+| `/root/hoodmin-db-admin.url` | `postgres` / `postgres` | İlk kurulumda uygulama veritabanını ve şemayı hazırlama. |
+| `/etc/hoodmin/upgrade.json` içindeki `admin_url` | `postgres` / `hoodmin` | Otomatik yükseltmede mevcut uygulama şemasını yönetme. |
 
-Bağlantı dizesini kendi editörünüzle `/root/hoodmin-db.url` dosyasına yazın, `chmod 0600 /root/hoodmin-db.url` uygulayın. Parolayı komut satırı argümanına veya kabuk geçmişine koymayın.
+`/root/hoodmin-db.url`:
+
+```text
+postgresql://hoodmin:HOODMIN_PAROLASI@db.example.com:5432/hoodmin?sslmode=verify-full&sslrootcert=/etc/hoodmin/db-ca.crt
+```
+
+`/root/hoodmin-db-admin.url`:
+
+```text
+postgresql://postgres:POSTGRES_PAROLASI@db.example.com:5432/postgres?sslmode=verify-full&sslrootcert=/etc/hoodmin/db-ca.crt
+```
+
+`/etc/hoodmin/upgrade.json` içeriğini şu şekilde düzenleyin:
+
+```json
+{
+	"admin_url": "postgresql://postgres:POSTGRES_PAROLASI@db.example.com:5432/hoodmin?sslmode=verify-full&sslrootcert=/etc/hoodmin/db-ca.crt",
+	"backup_directory": "/var/backups/hoodmin-upgrade",
+	"attempt_timeout_seconds": 300,
+	"retry_seconds": 30
+}
+```
+
+İki yönetici bağlantısının hedef veritabanı farklıdır. İlk kurulum dosyası `/postgres` üzerinden bağlanır; henüz `/hoodmin` oluşturulmamışken de çalışabilir. Yükseltme için `admin_url` ise uygulamayla aynı `/hoodmin` veritabanını hedeflemelidir. Yükseltme hizmeti bağlantıyı doğrudan bu JSON alanından alır; ayrı URL dosyası gerekmez. Yerel soket kurulumunda `admin_url` varsayılan `null` olarak kalır.
+
+```bash
+chown root:root /root/hoodmin-db.url /root/hoodmin-db-admin.url /etc/hoodmin/upgrade.json
+chmod 0600 /root/hoodmin-db.url /root/hoodmin-db-admin.url /etc/hoodmin/upgrade.json
+```
+
+`upgrade.json` normal, tek bağlantılı ve sembolik bağlantı olmayan root dosyası olmalıdır. Dosyaları bu kalıcı konumlarında tutun.
+
+`5432` port, URL'deki son `/hoodmin` veya `/postgres` hedef veritabanıdır. Paroladaki `@`, `:`, `/`, `#`, `%` gibi özel karakterleri URL kodlamasıyla (percent encoding) yazın. TCP bağlantısında `sslmode=verify-full` zorunludur: CA ve sunucu adı doğrulanır. Özel CA veya kendinden imzalı sunucu sertifikası kullanıyorsanız güvenilecek açık sertifikayı Hoodmin makinesindeki `/etc/hoodmin/db-ca.crt` dosyasına koyun; özel anahtarı kopyalamayın. Dosya root ve `hoodmin` hesabı tarafından okunabilmelidir; açık sertifika için root:root 0644 uygundur. Genel güvenilir CA için kendi güven deposunuza uygun bağlantı ayarını kullanın. DNS adı sertifikadaki adla eşleşmelidir; doğrulamayı kapatmayın.
+
+### 3.2. Uygulama ayarını kaydetme
 
 ```bash
 hoodmin-cli config set --database-url-file /root/hoodmin-db.url --public-origin https://hoodmin.example.com
 hoodmin-cli config show
 ```
 
-`config show` parolayı göstermez. Yerel rol, veritabanı adı veya uzak kullanıcı adı farklı olabilir; bağlantı dizesinde açıkça belirtin. Sistem hizmet hesabının adı `hoodmin` kalır. Ana anahtarı kurulumlar arasında rastgele değiştirmeyin.
+`config show` parolayı göstermez. `config set`, dosyanın içeriğini `/etc/hoodmin/hoodmin.json` yapılandırmasına kaydeder; kaynak URL dosyasını sonradan düzenlemek uygulama ayarını kendiliğinden değiştirmez. Bağlantı değişirse `config set` komutunu kendi dinleme/vekil ayarlarınızla yeniden çalıştırın. Ayrı Nginx kullanıyorsanız bu aşamada [özel IP ve güvenilir vekil ayarlarını](web-sunumu.md#ayrı-nginx-için-dinleme-adresi) da kaydedin.
 
-### Veritabanını hazırlama
+Yerel rol, veritabanı adı veya uzak kullanıcı adı farklı olabilir; bağlantı dizesinde açıkça belirtin. Sistem hizmet hesabının adı `hoodmin` kalır. Ana anahtarı kurulumlar arasında rastgele değiştirmeyin.
+
+### 3.3. Veritabanını ve yükseltme erişimini hazırlama
 
 **Yerel seçenek:** PostgreSQL'i ayrıca kurup başlatın; bağlantı dizesinde yerel soket seçili olmalıdır:
 
@@ -62,23 +109,38 @@ hoodmin-cli database init --local
 
 Bu komut yerel `postgres` hesabıyla rol/veritabanı ve şemayı oluşturur. Hoodmin'in çalışması için PostgreSQL'in bu makinede olması gerekmez.
 
-**Uzak seçenek:** PostgreSQL yöneticisinin bağlantı dizesini ayrı 0600 `/root/hoodmin-db-admin.url` dosyasına yazın. Aynı veritabanı sunucusundaki yönetim veritabanına (örneğin `/postgres`) bağlanmalıdır; TLS doğrulaması yine zorunludur.
+**Uzak seçenek:** hazırladığınız ilk kurulum dosyasıyla veritabanını ve şemayı oluşturun; ardından `upgrade.json` içindeki yükseltme bağlantısını doğrulayın. **Her iki komut da ilk kurulumun parçasıdır:**
 
 ```bash
 hoodmin-cli database init --admin-url-file /root/hoodmin-db-admin.url
+hoodmin-cli upgrade --configure
 ```
 
-Bu komut yönetici yetkisiyle eksik rol/veritabanını oluşturur ve şema geçişlerini uygular. Yeni rolün parolası uygulama bağlantı dizesinden alınır; var olan rolün parolası kendiliğinden değiştirilmez. Şema yöneticisi, güvenlik tanımlayıcılı bakım işlevleri için SUPERUSER veya BYPASSRLS yetkisi taşımalıdır. Bu bağlantıyı yalnız kurulum/geçiş işleminde kullanın. Yönetici rolünü hizmet yapılandırmasına yazmayın. Uygulama rolü süper kullanıcı/BYPASSRLS olamaz. Veritabanı hizmeti rol oluşturmayı kısıtlıyorsa yöneticiniz rol/veritabanını önceden hazırlamalı ve şema kurulumuna uygun yönetim yetkisi sağlamalıdır.
+`database init`, yönetici yetkisiyle eksik rol/veritabanını oluşturur ve şema geçişlerini uygular. Elle rol/veritabanı oluşturmanız normalde gerekmez. Yeni rolün parolası uygulama bağlantı dizesinden alınır; var olan rolün parolası kendiliğinden değiştirilmez. Veritabanının `postgres` yönetici rolüne ait olması normaldir; uygulama rolüne yalnız gereken erişimler verilir. Şema yöneticisi, güvenlik tanımlayıcılı bakım işlevleri için SUPERUSER veya BYPASSRLS yetkisi taşımalıdır. Yönetici rolünü uygulamanın `database_url` ayarına yazmayın. Uygulama rolü süper kullanıcı/BYPASSRLS olamaz. Veritabanı hizmeti rol oluşturmayı kısıtlıyorsa yöneticiniz rol/veritabanını önceden hazırlamalı ve şema kurulumuna uygun yönetim yetkisi sağlamalıdır.
+
+`upgrade --configure`, `/etc/hoodmin/upgrade.json` içindeki `admin_url` bağlantısının hedefini ve yapılandırmayı doğrulayıp kaydeder. Uzak yönetici bağlantısı eksik veya hedefi yanlışsa `needs_admin` durumu görülür; şema kurulmuş olsa bile API hazır olmaz. Bu durum veritabanını silmenizi gerektirmez; JSON içeriğini/izinlerini düzeltip yukarıdaki yapılandırma komutunu çalıştırın ve `systemctl restart hoodmin-upgrade.service` ile yeniden deneyin.
 
 Şema geçişleri işlem (transaction), kilit ve SHA-256 kaydıyla izlenir; komut tekrar çalıştırılabilir. İzlenmeyen mevcut şema veya değiştirilmiş geçiş dosyası reddedilir.
 
-### İlk sahip
+Her iki seçenekten sonra uygulama hesabıyla bağlantıyı kontrol edin; başarılı olmadan sonraki adıma geçmeyin:
+
+```bash
+runuser -u hoodmin -- hoodmin-cli database check
+```
+
+### 3.4. İlk panel sahibini oluşturma
 
 ```bash
 hoodmin-cli owner-init --email vpn@example.com
 ```
 
-İlk e-posta/rastgele parola yalnız root'a özel `/root/hoodmin-first-owner.json` dosyasına yazılır. Komut çıktısına parola basılmaz. Mevcut hesap varsa işlem tekrarlanmaz. İlk girişten sonra **Hesabım** bölümünde parolayı değiştirin.
+Bu komut panelde oturum açacak sahip hesabını ve çalışma alanını oluşturur; VPN erişim anahtarı oluşturmaz. İlk e-posta/rastgele parola yalnız root'a özel `/root/hoodmin-first-owner.json` dosyasına yazılır. Komut çıktısına parola basılmaz. Bilgileri yalnız güvenilir root oturumunda okuyun:
+
+```bash
+cat /root/hoodmin-first-owner.json
+```
+
+Mevcut hesap veya ilk sahip dosyası varsa işlem tekrarlanmaz. İlk girişten sonra **Hesabım** bölümünde parolayı değiştirin.
 
 ## 4. Panelin HTTPS sertifikasını alma
 
@@ -128,18 +190,35 @@ install -m 0644 /usr/share/doc/hoodmin/examples/nginx-hoodmin.conf /etc/nginx/si
 
 Dosyadaki `hoodmin.example.com` adını ve sertifika yollarını kendi kurulumunuza göre düzenleyin. Örnek, `sites-enabled` bağlantısıyla etkinleştirilir. Bu bağlantıyı sertifika alma adımında oluşturduysanız aynı bağlantı kullanılır. Kaynak deposundaki karşılığı `deploy/nginx-hoodmin.conf` dosyasıdır.
 
-Yapılandırmayı kontrol edip paneli başlatın:
+**Nginx makinesinde** yapılandırmayı kontrol edip yükleyin:
 
 ```bash
 ln -sfn /etc/nginx/sites-available/hoodmin /etc/nginx/sites-enabled/hoodmin
 nginx -t
 systemctl reload nginx
+```
+
+**Hoodmin makinesinde** paneli başlatın ve yükseltme durumunu kontrol edin:
+
+```bash
 hoodmin-cli service enable
 hoodmin-cli service start
+hoodmin-cli upgrade --status
+```
+
+HTTPS erişimini kontrol edin:
+
+```bash
 curl --fail --show-error --retry 5 --retry-delay 1 https://hoodmin.example.com/readyz
 ```
 
-Sertifika yenilenince Nginx'i yeniden yüklemek için `/etc/letsencrypt/renewal-hooks/deploy/hoodmin-nginx` dosyasına şunu yazın ve `chmod 0755` uygulayın:
+`hoodmin-cli service enable` ve `hoodmin-cli service start` yerine `systemctl enable --now hoodmin.service` de kullanılabilir. Panel hizmeti yükseltme yardımcısını da başlatır. `upgrade --status` çıktısında `phase` değeri `ready` olmalı, `/readyz` isteği başarılı dönmelidir. Başlangıçta denetim sürüyorsa kısa süre sonra tekrar kontrol edin. `needs_admin` için 3.3'teki uzak yönetici yapılandırmasını, diğer hatalar için Hoodmin makinesindeki günlüğü inceleyin:
+
+```bash
+journalctl -u hoodmin-upgrade.service -u hoodmin.service -n 50 --no-pager
+```
+
+Sertifika yenilenince Nginx'i yeniden yüklemek için **Nginx makinesindeki** `/etc/letsencrypt/renewal-hooks/deploy/hoodmin-nginx` dosyasına şunu yazın ve `chmod 0755` uygulayın:
 
 ```sh
 #!/bin/sh

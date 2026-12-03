@@ -13,7 +13,7 @@ hoodmin-cli upgrade --help
 
 ## Kurulum ve yerel bakım
 
-[Kurulum kılavuzundaki](uretim-kurulumu.md) sırayla:
+**Yerel PostgreSQL için** [kurulum kılavuzundaki](uretim-kurulumu.md) sırayla (uzak seçenek aşağıdadır):
 
 ```bash
 hoodmin-cli config set --database-url-file /root/hoodmin-db.url --public-origin https://hoodmin.example.com
@@ -24,36 +24,45 @@ hoodmin-cli service enable
 hoodmin-cli service start
 ```
 
-Uzak PostgreSQL için `database init --local` yerine `database init --admin-url-file /root/hoodmin-db-admin.url` kullanılır. `database check` uygulama rolü ve şemayla bağlantıyı kontrol eder. Yerel sokette bu kontrolü hizmet hesabıyla çalıştırın:
+Uzak PostgreSQL için yukarıdaki `database init --local` adımı yerine **iki komutu da**, `owner-init` ve hizmet başlangıcından önce çalıştırın:
+
+```bash
+hoodmin-cli database init --admin-url-file /root/hoodmin-db-admin.url
+hoodmin-cli upgrade --configure
+```
+
+Bağlantıların [içeriği ve izinleri kurulum kılavuzundadır](uretim-kurulumu.md#31-bağlantı-dosyalarını-hazırlama). Uygulama dosyası `hoodmin` kullanıcısıyla `/hoodmin`, ilk kurulum yönetici dosyası `postgres` kullanıcısıyla `/postgres`, `/etc/hoodmin/upgrade.json` içindeki `admin_url` ise `postgres` kullanıcısıyla `/hoodmin` hedefler. Yükseltme yönetici bağlantısını tanımlamamak `needs_admin` durumuna yol açar; veritabanını sıfırlamak gerekmez.
+
+`database check` uygulama rolü ve şemayla bağlantıyı kontrol eder. Yerel ve uzak kurulumda bu kontrolü hizmet hesabıyla çalıştırın:
 
 ```bash
 runuser -u hoodmin -- hoodmin-cli database check
 ```
 
-Yapılandırma varsayılan `/etc/hoodmin/hoodmin.json` dosyasındadır; `--config DOSYA` ile değişir. `config show` bağlantı parolasını gizler. `config set`, veritabanı henüz hazır olmadan ayarı kaydedebilir. Hizmet hazır olana kadar tarayıcı basit bir durum sayfası gösterir.
+Yapılandırma varsayılan `/etc/hoodmin/hoodmin.json` dosyasındadır; `--config DOSYA` ile değişir. `config show` bağlantı parolasını gizler. `config set`, veritabanı henüz hazır olmadan ayarı kaydedebilir; URL dosyasının içeriğini yapılandırmaya kopyalar. Kaynak URL dosyasını düzenlemek tek başına uygulama bağlantısını değiştirmez. Hizmet hazır olana kadar tarayıcı basit bir durum sayfası gösterir. Başlangıçtan sonra `hoodmin-cli upgrade --status` çıktısının `ready` olduğunu ve HTTPS `/readyz` yanıtını kontrol edin.
 
 `service start|stop|restart|status|enable|disable` yerel systemd hizmetini yönetir. Değişiklikler root gerektirir.
 
-Ayrı Nginx kapsayıcısı için dinleme adresi ve güvenilir vekil IP'si kaydedilebilir. Örnek IP'leri kendi adreslerinizle değiştirin:
+Ayrı Nginx kapsayıcısı için dinleme adresi ve güvenilir vekil IP'si veya CIDR ağı kaydedilebilir. Örnek IP'leri kendi adreslerinizle değiştirin:
 
 ```bash
 hoodmin-cli config set --database-url-file /root/hoodmin-db.url --public-origin https://hoodmin.example.com --listen 192.0.2.20:3080 --trusted-proxy 192.0.2.10
 systemctl restart hoodmin.service
 ```
 
-`--trusted-proxy` birden çok kez verilebilir. Belirtilmezse mevcut liste korunur; `--clear-trusted-proxies` listeyi temizler. Loopback dışında dinlemek için en az bir vekil IP'si gerekir. `config show` bu listeyi de gösterir. Dinleme ve vekil değişiklikleri yeniden başlatma gerektirir. [Nginx yerleşimi](web-sunumu.md).
+`--trusted-proxy 10.0.3.0/24` veya `--trusted-proxy 2001:db8::/64` ile ağ tanımlanabilir; seçenek birden çok kez verilebilir ve tekil IP'lerle birlikte kullanılabilir. Belirtilmezse mevcut liste korunur; `--clear-trusted-proxies` listeyi temizler. Boş listeyle ağ üzerinde dinlenebilir; listede olmayan bağlantılar da kabul edilir, ancak istemci IP başlıklarına güvenilmez. Yerel loopback bağlantıları güvenilir kabul edilir. `config show` bu listeyi de gösterir. Dinleme ve vekil değişiklikleri yeniden başlatma gerektirir. [Nginx yerleşimi](web-sunumu.md).
 
 ## Otomatik yükseltme
 
 ```bash
 hoodmin-cli upgrade --status
-hoodmin-cli upgrade --configure --admin-url-file /root/hoodmin-upgrade-admin.url
+hoodmin-cli upgrade --configure
 systemctl restart hoodmin-upgrade.service
 ```
 
 `upgrade` tek deneme, `upgrade --watch` tamamlanana kadar yeniden deneme yapar. Koordinatör root gerektirir. `--request` yeni kontrol isteği kaydeder; `--wait SANIYE` en fazla 60 saniye durum bekler (paket 20 kullanır). Geçici ertelemede sıfır, kalıcı hata durumunda sıfırdan farklı çıkış kodu verir. `--status` güvenli durum bilgisini JSON olarak yazar. Normalde paketin ve systemd'nin yönettiği bu işlemleri elle çağırmak gerekmez.
 
-Uzak yönetici dosyası root sahipliğinde 0600 olmalı; uygulamayla **aynı sunucu ve hedef veritabanına** bağlanmalıdır. Yerel sokette ek yönetici dosyası gerekmez. Şema komutları Rust PostgreSQL sürücüsüyle çalışır; `psql` çağrılmaz. Yedek dökümü için `pg_dump` ayrıca gerekir. [Zaman aşımları, kilitler ve kurtarma](yukseltme.md).
+Yükseltme yönetici bağlantısı, root sahipliğinde 0600 `/etc/hoodmin/upgrade.json` dosyasının `admin_url` alanındadır; uygulamayla **aynı sunucu ve hedef veritabanına** bağlanmalıdır. `upgrade --configure` bu ayarı doğrulayıp kaydeder. İsterseniz `upgrade --configure --admin-url-file /root/YONETICI.url` ile mevcut bir URL dosyasının içeriğini bir kez içe aktarabilirsiniz; sonraki çalışmalarda kaynak dosya okunmaz. Yerel sokette `admin_url` değeri `null` kalır. Şema komutları Rust PostgreSQL sürücüsüyle çalışır; `psql` çağrılmaz. Yedek dökümü için `pg_dump` ayrıca gerekir. [Zaman aşımları, kilitler ve kurtarma](yukseltme.md).
 
 ## Web işlemlerini API üzerinden çalıştırma
 

@@ -1,4 +1,4 @@
-.TH HOODMIN 8 "2026-12-03" "Hoodmin 0.5.1" "System Administration"
+.TH HOODMIN 8 "2026-12-03" "Hoodmin 0.5.2" "System Administration"
 .SH NAME
 hoodmin \- VPN management HTTP service
 .SH SYNOPSIS
@@ -10,10 +10,12 @@ The HTTP service remains available when configuration or PostgreSQL is unavailab
 Connection details are logged server-side and are not sent to the browser.
 The daemon never migrates the database. Each systemd start also starts the independent root-only hoodmin-upgrade.service. Until matching upgrade state and schema are ready, dynamic APIs return 503 and the frontend shows a short status message.
 .SH NETWORK
-The default listen address is 127.0.0.1:3080. A network listen address requires
-trusted_proxies containing the reverse proxy's source IP addresses.
-Only those peers and local loopback peers are accepted. Client IP headers are
-trusted only after checking the socket peer. Restart after changing listen or
+The default listen address is 127.0.0.1:3080. Network listeners accept direct
+connections without requiring trusted_proxies. This optional list accepts
+individual IPv4/IPv6 addresses and CIDR networks without a 64-entry limit.
+It controls trust in client IP headers, not connection access. Only matching
+socket peers and local loopback peers may supply X-Real-IP; other connections
+use their actual socket IP. Restart after changing listen or
 trusted_proxies. A separate Nginx can connect directly over a private network;
 the Hoodmin host does not require another Nginx.
 .SH WEB FILES

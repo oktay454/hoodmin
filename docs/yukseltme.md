@@ -14,19 +14,30 @@ Uygulama bağlantısı Unix soketini kullanıyorsa yardımcı hizmet yerel `post
 
 ### Uzak PostgreSQL
 
-Uygulama bağlantısından ayrı bir yönetici bağlantı dizesini editörle `/root/hoodmin-upgrade-admin.url` dosyasına yazın. **Uygulamayla aynı sunucu, port ve uygulama veritabanını** hedeflemelidir. İlk `database init` için kullanılan `/postgres` yönetim veritabanından farklı olarak burada örneğin `/hoodmin` gerekir:
+İlk kurulumda da bu erişim kaydedilmelidir; yalnız `database init` çalıştırmak yeterli değildir. Bağlantıların tam içeriği ve sırası [kurulum kılavuzundadır](uretim-kurulumu.md#31-bağlantı-dosyalarını-hazırlama).
 
-```text
-postgresql://SEMA_YONETICISI:PAROLA@db.example.com:5432/hoodmin?sslmode=verify-full&sslrootcert=/etc/hoodmin/db-ca.crt
+Yönetici bağlantı dizesini `/etc/hoodmin/upgrade.json` içindeki `admin_url` alanına yazın. **Uygulamayla aynı sunucu, port ve uygulama veritabanını** hedeflemelidir. İlk `database init` için kullanılan `/postgres` yönetim veritabanından farklı olarak burada örneğin `/hoodmin` gerekir:
+
+```json
+{
+	"admin_url": "postgresql://SEMA_YONETICISI:PAROLA@db.example.com:5432/hoodmin?sslmode=verify-full&sslrootcert=/etc/hoodmin/db-ca.crt",
+	"backup_directory": "/var/backups/hoodmin-upgrade",
+	"attempt_timeout_seconds": 300,
+	"retry_seconds": 30
+}
 ```
 
 ```bash
-chown root:root /root/hoodmin-upgrade-admin.url
-chmod 0600 /root/hoodmin-upgrade-admin.url
-hoodmin-cli upgrade --configure --admin-url-file /root/hoodmin-upgrade-admin.url
+chown root:root /etc/hoodmin/upgrade.json
+chmod 0600 /etc/hoodmin/upgrade.json
+hoodmin-cli upgrade --configure
 ```
 
-Dosya normal, tek bağlantılı ve sembolik bağlantı olmayan root dosyası olmalıdır. Dizeyi komut argümanına veya kabuk geçmişine yazmayın. Yönetici rolü şema geçişleri, RLS korumalı yedek ve güvenlik tanımlayıcılı bakım işlevleri için SUPERUSER veya BYPASSRLS ve gereken DDL yetkilerini taşımalıdır. Özel CA dosyası kök hizmetin de okuyabildiği kalıcı konumda olmalıdır. `verify-full` hem CA'yı hem DNS adını doğrular; doğrulama kapatılamaz. Web hesabı yönetici dosyasını okuyamaz. Dosyayı kalıcı konumda tutun; systemd özel geçici dizini (PrivateTmp) nedeniyle `/tmp` ve `/var/tmp` altındaki işletmen dosyaları yardımcı hizmetten görünmeyebilir.
+`needs_admin` görülürse `admin_url` hedefini düzeltip `systemctl restart hoodmin-upgrade.service` çalıştırın. Veritabanını sıfırlamayın; mevcut şema ve hesaplar korunabilir.
+
+JSON dosyası normal, tek bağlantılı ve sembolik bağlantı olmayan root dosyası olmalıdır. Dizeyi komut argümanına veya kabuk geçmişine yazmayın. Yönetici rolü şema geçişleri, RLS korumalı yedek ve güvenlik tanımlayıcılı bakım işlevleri için SUPERUSER veya BYPASSRLS ve gereken DDL yetkilerini taşımalıdır. Özel CA dosyası kök hizmetin de okuyabildiği kalıcı konumda olmalıdır. `verify-full` hem CA'yı hem DNS adını doğrular; doğrulama kapatılamaz. Web hesabı `upgrade.json` dosyasını okuyamaz.
+
+Mevcut bir URL dosyasını `hoodmin-cli upgrade --configure --admin-url-file /root/YONETICI.url` ile bir kez içe aktarabilirsiniz. Bağlantı JSON içine kopyalanır; sonrasında kaynak dosyaya ihtiyaç yoktur. Önceki sürümün `admin_url_file` ayarı da ilk yükseltme çalışmasında otomatik içe aktarılır ve JSON'dan kaldırılır. Kaynak dosyanın kaldırılmasına karar vermeden önce yeni `admin_url` ayarını ve `ready` durumunu doğrulayın.
 
 ## Paket güncellemesi ve başlangıç
 
@@ -56,7 +67,7 @@ curl --fail --show-error https://hoodmin.example.com/readyz
 | `needs_setup` | Veritabanı bağlantısı henüz yapılandırılmamış. İlk kurulum adımlarını tamamlayın. |
 | `pending` / `running` | Denetim veya yükseltme sürüyor; başka yerel bakım işleminin kilidi bekleniyor olabilir. |
 | `waiting_database` | Geçici bağlantı, süre aşımı veya veritabanı bakım kilidi nedeniyle yeniden denenecek. |
-| `needs_admin` | Uzak yönetici dosyası eksik, izinleri veya hedefi yanlış. |
+| `needs_admin` | `upgrade.json` içindeki uzak yönetici bağlantısı eksik veya hedefi yanlış. |
 | `failed` | Geçiş özeti, izin, TLS doğrulaması, yedek veya başka bir kalıcı hata. Günlüğü inceleyin. |
 | `ready` | Bu paket sürümü, geçiş kataloğu ve bağlantı yapılandırması için yükseltme denetimi tamamlanmış. |
 
@@ -66,16 +77,16 @@ Root sahipliğinde 0600 `/etc/hoodmin/upgrade.json`:
 
 ```json
 {
-	"admin_url_file": null,
+	"admin_url": null,
 	"backup_directory": "/var/backups/hoodmin-upgrade",
 	"attempt_timeout_seconds": 300,
 	"retry_seconds": 30
 }
 ```
 
-`admin_url_file` yerel sokette `null`, uzak sunucuda yönetici dosyasının mutlak yoludur. `attempt_timeout_seconds` yedek veya uygulama alt işleminin üst sınırıdır (1–3600 saniye). Ön bağlantı denetiminin üst sınırı 10 saniyedir; SQL bildirim süresi 240, satır/nesne kilidi beklemesi 3 saniyedir. `retry_seconds` denemeler arası beklemedir (1–300 saniye). Bu süreler paket betiğinin 20 saniyelik beklemesinden bağımsızdır. Süre aşımında alt işlem ve ona bağlı `pg_dump` süreçleri sonlandırılır.
+`admin_url` yerel sokette `null`, uzak sunucuda doğrudan yönetici bağlantı dizesidir. `attempt_timeout_seconds` yedek veya uygulama alt işleminin üst sınırıdır (1–3600 saniye). Ön bağlantı denetiminin üst sınırı 10 saniyedir; SQL bildirim süresi 240, satır/nesne kilidi beklemesi 3 saniyedir. `retry_seconds` denemeler arası bekleme süresidir (1–300 saniye). Bu süreler paket betiğinin 20 saniyelik beklemesinden bağımsızdır. Süre aşımında alt işlem ve ona bağlı `pg_dump` süreçleri sonlandırılır.
 
-systemd koruması yazmaya yalnız `/etc/hoodmin`, `/var/lib/hoodmin`, `/var/lib/hoodmin-upgrade` ve `/var/backups` altında izin verir. Yedek dizinini `/var/backups` altında tutun. Özel anahtar/veri dizini kullanıyorsanız yardımcı hizmetin yazma kapsamını da buna göre bilinçli olarak düzenleyin. Yönetici dosyaları salt okunur olabilir. Genel bağlantı ve sır ayrıntıları web yanıtına veya durum dosyasına yazılmaz; root günlüğünde parolalar gizlenir.
+systemd koruması yazmaya yalnız `/etc/hoodmin`, `/var/lib/hoodmin`, `/var/lib/hoodmin-upgrade` ve `/var/backups` altında izin verir. Yedek dizinini `/var/backups` altında tutun. Özel anahtar/veri dizini kullanıyorsanız yardımcı hizmetin yazma kapsamını da buna göre bilinçli olarak düzenleyin. Genel bağlantı ve sır ayrıntıları web yanıtına veya durum dosyasına yazılmaz; root günlüğünde parolalar gizlenir.
 
 ## Kilit, yedek ve yarıda kalma
 

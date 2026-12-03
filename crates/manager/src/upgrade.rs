@@ -36,8 +36,9 @@ pub struct Options {
 	pub wait: Option<u64>,
 	#[arg(long)]
 	pub status: bool,
-	#[arg(long, requires = "admin_url_file")]
+	#[arg(long)]
 	pub configure: bool,
+	/// Bağlantıyı bir kez içe aktar; yükseltme yapılandırmasında sakla.
 	#[arg(long, requires = "configure")]
 	pub admin_url_file: Option<PathBuf>,
 	#[arg(long, hide = true)]
@@ -52,7 +53,9 @@ pub enum Phase {
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 struct Policy {
-	admin_url_file: Option<PathBuf>,
+	admin_url: Option<String>,
+	#[serde(rename = "admin_url_file", skip_serializing)]
+	legacy_admin_url_file: Option<PathBuf>,
 	backup_directory: PathBuf,
 	attempt_timeout_seconds: u64,
 	retry_seconds: u64,
@@ -60,7 +63,8 @@ struct Policy {
 impl Default for Policy {
 	fn default() -> Self {
 		Self {
-			admin_url_file: None,
+			admin_url: None,
+			legacy_admin_url_file: None,
 			backup_directory: "/var/backups/hoodmin-upgrade".into(),
 			attempt_timeout_seconds: 300,
 			retry_seconds: 30,
@@ -203,9 +207,10 @@ fn write_state(value: &State) -> Result<()> {
 	fs::File::open(DIRECTORY)?.sync_all()?;
 	Ok(())
 }
-fn policy() -> Result<Policy> {
-	let p = if Path::new(POLICY).exists() {
-		serde_json::from_slice(&protected(Path::new(POLICY))?)?
+fn read_policy(path: &Path) -> Result<Policy> {
+	let mut p: Policy = if path.exists() {
+		serde_json::from_slice(&protected(path)?)
+			.map_err(|_| anyhow::anyhow!("Yükseltme yapılandırması JSON biçimi geçersiz."))?
 	} else {
 		Policy::default()
 	};
@@ -215,12 +220,39 @@ fn policy() -> Result<Policy> {
 			&& (1..=300).contains(&p.retry_seconds),
 		"Yükseltme politikası geçersiz."
 	);
+	if let Some(file) = p.legacy_admin_url_file.take() {
+		if p.admin_url.is_none() {
+			p.admin_url = Some(String::from_utf8(protected(&file)?)?.trim().to_owned());
+		}
+		write_policy(path, &p)?;
+	}
 	Ok(p)
+}
+fn policy() -> Result<Policy> {
+	read_policy(Path::new(POLICY))
+}
+fn write_policy(path: &Path, p: &Policy) -> Result<()> {
+	let tmp = path.with_file_name(format!(".upgrade-{}.json", uuid::Uuid::new_v4()));
+	let result = (|| -> Result<()> {
+		let file = crate::crypto::write_private_file(&tmp, &serde_json::to_vec_pretty(p)?)?;
+		file.sync_all()?;
+		fs::rename(&tmp, path)?;
+		fs::File::open(
+			path.parent()
+				.context("Yükseltme yapılandırma dizini gerekli.")?,
+		)?
+		.sync_all()?;
+		Ok(())
+	})();
+	if result.is_err() {
+		let _ = fs::remove_file(tmp);
+	}
+	result
 }
 fn admin(s: &Settings, p: &Policy) -> Result<Option<String>> {
 	let app = crate::config::database_options(s.db()?)?;
-	if let Some(file) = &p.admin_url_file {
-		let text = String::from_utf8(protected(file)?)?.trim().to_owned();
+	if let Some(url) = &p.admin_url {
+		let text = url.trim().to_owned();
 		let db = crate::config::database_options(&text)?;
 		ensure!(
 			db.get_database() == app.get_database()
@@ -233,7 +265,7 @@ fn admin(s: &Settings, p: &Policy) -> Result<Option<String>> {
 	} else {
 		ensure!(
 			app.get_socket().is_some(),
-			"Uzak veritabanı için yükseltme yönetici dosyasını yapılandırın."
+			"Uzak veritabanı için /etc/hoodmin/upgrade.json içindeki admin_url alanını yapılandırın."
 		);
 		Ok(None)
 	}
@@ -650,13 +682,12 @@ pub async fn run(path: &Path, options: Options) -> Result<()> {
 	if options.configure {
 		let s = settings(path)?;
 		let mut p = policy()?;
-		p.admin_url_file = options.admin_url_file;
+		if let Some(file) = options.admin_url_file {
+			p.admin_url = Some(String::from_utf8(protected(&file)?)?.trim().to_owned());
+		}
 		admin(&s, &p)?;
-		let tmp =
-			Path::new(POLICY).with_file_name(format!(".upgrade-{}.json", uuid::Uuid::new_v4()));
-		crate::crypto::write_private(&tmp, &serde_json::to_vec_pretty(&p)?)?;
-		fs::rename(tmp, POLICY)?;
-		println!("Yükseltme yönetici dosyası kaydedildi.");
+		write_policy(Path::new(POLICY), &p)?;
+		println!("Yükseltme yönetici bağlantısı /etc/hoodmin/upgrade.json içine kaydedildi.");
 		return Ok(());
 	}
 	if options.request {
@@ -727,5 +758,48 @@ pub async fn run(path: &Path, options: Options) -> Result<()> {
 			return Ok(());
 		}
 		tokio::time::sleep(Duration::from_secs(p.retry_seconds)).await;
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn inline_administrator_url_must_match_the_application_database() {
+		let settings = Settings {
+			database_url: Some(
+				"postgresql://hoodmin@app.example:5432/hoodmin?sslmode=verify-full".into(),
+			),
+			..Settings::default()
+		};
+		for target in [
+			"postgresql://postgres@app.example:5432/hoodmin?sslmode=verify-full",
+			"postgresql://postgres@app.example:5432/postgres?sslmode=verify-full",
+			"postgresql://postgres@other.example:5432/hoodmin?sslmode=verify-full",
+			"postgresql://postgres@app.example:5433/hoodmin?sslmode=verify-full",
+		] {
+			let policy = Policy {
+				admin_url: Some(target.into()),
+				..Policy::default()
+			};
+			assert_eq!(
+				admin(&settings, &policy).is_ok(),
+				target.contains("app.example:5432/hoodmin?")
+			);
+		}
+		assert!(admin(&settings, &Policy::default()).is_err());
+	}
+
+	#[test]
+	fn policy_serializes_inline_credentials_without_a_file_reference() {
+		let policy: Policy = serde_json::from_value(serde_json::json!({
+			"admin_url": "postgresql://postgres@db.example/hoodmin?sslmode=verify-full",
+			"admin_url_file": "/root/previous.url"
+		}))
+		.unwrap();
+		let json = serde_json::to_value(&policy).unwrap();
+		assert_eq!(json["admin_url"], policy.admin_url.unwrap());
+		assert!(json.get("admin_url_file").is_none());
 	}
 }

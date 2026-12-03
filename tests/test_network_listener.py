@@ -1,5 +1,5 @@
 #!/usr/bin/python3
-"""Isolated QA: packaged network listener, peer ACL and one remote Nginx.
+"""Isolated QA: packaged network listener, proxy CIDRs and one remote Nginx.
 Usage: python3 tests/test_network_listener.py /absolute/path/hoodmin.deb
 Uses temporary files and unused ports; never installs the package or changes services.
 Requires existing nginx, openssl, dpkg-deb and a non-loopback IPv4 address.
@@ -139,15 +139,23 @@ with tempfile.TemporaryDirectory(prefix='hoodmin-network-qa-') as temporary:
 		data['trusted_proxies'] = ['192.0.2.254' if ADDRESS != '192.0.2.254' else '192.0.2.253']
 		backend = start_backend()
 		wait(f'http://127.0.0.1:{backend_port}/healthz', 200)
-		assert request(f'http://{ADDRESS}:{backend_port}/healthz', {'X-Real-IP': data['trusted_proxies'][0]})[0] == 403
+		assert request(f'http://{ADDRESS}:{backend_port}/healthz', {'X-Real-IP': data['trusted_proxies'][0]})[0] == 200
 		stop(backend)
-		print('PASS: actual TCP peer ACL rejects a spoofed proxy header; loopback remains usable', flush=True)
+		print('PASS: direct network and loopback clients work outside the proxy list', flush=True)
 
 		data['trusted_proxies'] = []
-		config.write_text(json.dumps(data))
-		result = subprocess.run([binary, '--config', config], capture_output=True, timeout=5)
-		assert result.returncode != 0 and b'trusted_proxies' in result.stderr
-		print('PASS: an unprotected network listener fails with an actionable configuration error', flush=True)
+		backend = start_backend()
+		wait(f'http://{ADDRESS}:{backend_port}/healthz', 200)
+		stop(backend)
+		print('PASS: network listener starts with an empty proxy list', flush=True)
+
+		data['trusted_proxies'] = [str(ipaddress.ip_network(f'{ADDRESS}/24', strict=False)), '2001:db8::/64']
+		backend = start_backend()
+		wait(f'http://{ADDRESS}:{backend_port}/healthz', 200)
+		summary = json.loads(subprocess.check_output([cli, '--config', config, 'config', 'show'], text=True))
+		assert summary['trusted_proxies'] == data['trusted_proxies']
+		stop(backend)
+		print('PASS: packaged service and CLI accept IPv4/IPv6 CIDR configuration', flush=True)
 	finally:
 		for process in reversed(PROCESSES):
 			stop(process)
