@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 use sqlx_core::row::Row;
 use sqlx_postgres::{PgConnectOptions, PgPool, PgPoolOptions, PgSslMode};
 use std::{
-	net::SocketAddr,
+	net::{IpAddr, SocketAddr},
 	path::{Path, PathBuf},
 	str::FromStr,
 	time::Duration,
@@ -19,6 +19,7 @@ pub struct Settings {
 	pub master_key_file: PathBuf,
 	pub public_origin: String,
 	pub listen: SocketAddr,
+	pub trusted_proxies: Vec<IpAddr>,
 }
 impl Default for Settings {
 	fn default() -> Self {
@@ -29,6 +30,7 @@ impl Default for Settings {
 			master_key_file: "/var/lib/hoodmin/master.key".into(),
 			public_origin: "https://hoodmin.example.invalid".into(),
 			listen: "127.0.0.1:3080".parse().expect("loopback"),
+			trusted_proxies: Vec::new(),
 		}
 	}
 }
@@ -44,10 +46,7 @@ impl Settings {
 			.map_err(|_| anyhow::anyhow!("Yapılandırma JSON biçimi geçersiz."))
 	}
 	pub fn validate(&self) -> Result<()> {
-		ensure!(
-			self.listen.ip().is_loopback(),
-			"Hizmet yalnız loopback üzerinde dinleyebilir."
-		);
+		self.validate_listen(self.listen)?;
 		validate_origin(&self.public_origin)?;
 		self.backup.validate()?;
 		ensure!(
@@ -57,6 +56,21 @@ impl Settings {
 		if let Some(url) = &self.database_url {
 			database_options(url)?;
 		}
+		Ok(())
+	}
+	pub fn validate_listen(&self, listen: SocketAddr) -> Result<()> {
+		ensure!(
+			self.trusted_proxies.len() <= 64
+				&& self.trusted_proxies.iter().all(|ip| {
+					let ip = normalize_ip(*ip);
+					!ip.is_unspecified() && !ip.is_multicast()
+				}),
+			"Güvenilir vekiller en fazla 64 adet tekil IP adresi olmalı."
+		);
+		ensure!(
+			normalize_ip(listen.ip()).is_loopback() || !self.trusted_proxies.is_empty(),
+			"Ağ üzerinde dinlemek için trusted_proxies alanına Nginx'in kaynak IP adresini ekleyin."
+		);
 		Ok(())
 	}
 	pub fn db(&self) -> Result<&str> {
@@ -75,6 +89,15 @@ impl Settings {
 		);
 		ensure!(metadata.len() <= 16384, "Anahtar dosyası çok büyük.");
 		crate::crypto::Vault::from_bytes(&std::fs::read(&self.master_key_file)?)
+	}
+}
+pub fn normalize_ip(ip: IpAddr) -> IpAddr {
+	match ip {
+		IpAddr::V6(ip) => ip
+			.to_ipv4_mapped()
+			.map(IpAddr::V4)
+			.unwrap_or(IpAddr::V6(ip)),
+		ip => ip,
 	}
 }
 pub fn validate_origin(value: &str) -> Result<()> {
@@ -156,6 +179,21 @@ pub fn redact(error: &anyhow::Error, database_url: Option<&str>) -> String {
 #[cfg(test)]
 mod tests {
 	use super::*;
+	#[test]
+	fn network_listener_requires_explicit_proxy_ips() {
+		let mut settings = Settings::default();
+		assert!(settings.validate().is_ok());
+		settings.listen = "192.0.2.20:3080".parse().unwrap();
+		assert!(settings.validate().is_err());
+		settings.trusted_proxies = vec!["192.0.2.10".parse().unwrap()];
+		assert!(settings.validate().is_ok());
+		settings.listen = "0.0.0.0:3080".parse().unwrap();
+		assert!(settings.validate().is_ok());
+		settings.trusted_proxies = vec!["0.0.0.0".parse().unwrap()];
+		assert!(settings.validate().is_err());
+		settings.trusted_proxies = vec!["ff02::1".parse().unwrap()];
+		assert!(settings.validate().is_err());
+	}
 	#[test]
 	fn remote_database_requires_verified_tls() {
 		assert!(

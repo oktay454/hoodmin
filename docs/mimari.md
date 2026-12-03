@@ -7,7 +7,7 @@ Hoodmin, VpnHood VPN ortamını yöneten modüler bir Rust uygulamasıdır. Gene
 - Rust/Tokio/Axum: HTTPS vekilinin arkasındaki uygulama, yönetim ve agent API'leri.
 - Statik HTML/CSS ve yerel JavaScript modülüyle istemci taraflı uygulama (SPA): sayfalar tarayıcıda oluşturulur, yönetim verisi JSON API üzerinden alınır. WASM veya harici CDN gerekmez.
 - PostgreSQL/SQLx: yerel Unix soketi veya sunucu adı/CA doğrulamalı uzak TLS bağlantısıyla kiracı kaynakları, oturum kararları, denetim ve kalıcı AutoSign/yayım işleri.
-- Nginx: panelin TLS sonlandırması; Rust `127.0.0.1:3080` üzerinde dinler.
+- Nginx: panelin TLS sonlandırması; Hoodmin varsayılan `127.0.0.1:3080` üzerinde veya `trusted_proxies` ile sınırlandırılmış ağ adresinde dinler. Nginx ayrı kapsayıcıdaysa özel ağ üzerinden doğrudan bağlanabilir; Hoodmin yanında ek Nginx gerekmez.
 - Resmî VpnHood sunucusu: panelin `/api/agent/` yoluna HTTPS isteği yapar. VPN trafiği istemci ile bu sunucu arasındadır; panelden geçmez.
 - SSH yürütücüsü: yalnız resmî kurulum/yeniden kurulum işi. Agent protokolünde genel kabuk komutu yoktur.
 - Certbot: sunucu başına HTTP-01 AutoSign; ayrıcalıksız hizmet hesabında çalışır.

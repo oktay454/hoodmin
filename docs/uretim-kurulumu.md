@@ -4,7 +4,7 @@ Yeni ve ayrılmış Debian 13 amd64 ortamında root olarak çalışın. Panel i�
 
 ## 1. DNS ve ağ
 
-Panel alan adı panel makinesinin genel adresine gitmeli; TCP 80/443 açılmalıdır. Rust yalnız loopback üzerinde, varsayılan `127.0.0.1:3080` adresinde dinler. VPN sunucusu panelin HTTPS adresine ulaşmalıdır. VPN istemci portlarını VPN makinesine yönlendirin.
+Panel alan adı genel HTTPS ters vekiline gitmeli; bu makinede TCP 80/443 açılmalıdır. Ters vekil Hoodmin ile aynı veya ayrı makinede olabilir. Hoodmin varsayılan `127.0.0.1:3080` adresinde dinler. Ayrı kapsayıcıdaki Nginx için `listen` alanına Hoodmin'in özel IP adresini, `trusted_proxies` listesine Nginx'in kaynak IP adresini yazın; [doğrudan ayrı Nginx kurulumu](web-sunumu.md#ayrı-nginx-için-dinleme-adresi) bölümünü izleyin. VPN sunucusu panelin HTTPS adresine ulaşmalıdır. VPN istemci portlarını VPN makinesine yönlendirin.
 
 Uzak PostgreSQL için panelden veritabanı adresine TCP erişimi gerekir. Veritabanını internete sınırsız açmayın; kendi özel ağ/güvenlik duvarı politikanıza göre panelin erişimini tanımlayın.
 
@@ -12,12 +12,12 @@ Uzak PostgreSQL için panelden veritabanı adresine TCP erişimi gerekir. Verita
 
 ```bash
 apt update
-apt install ./hoodmin_0.5.0-2~deb13u1_amd64.deb
+apt install ./hoodmin_0.5.1-1~deb13u1_amd64.deb
 ```
 
 Paket `hoodmin` sistem hesabını, ana anahtar dosyasını ve boş `/etc/hoodmin/hoodmin.json` yapılandırmasını hazırlar. Hizmet kendiliğinden etkinleşmez. Elle başlattığınızda henüz yapılandırılmamış olsa bile HTTP hizmeti ayakta kalır; basit bir kullanılabilirlik mesajı gösterir.
 
-Nginx önerilen pakettir. `--no-install-recommends` kullandıysanız ayrıca kurun. PostgreSQL, PostgreSQL istemci araçları ve age zorunlu paket bağımlılığı değildir. `pg_dump` ile elle veya otomatik yükseltme öncesi yedek için uygun sürümde `postgresql-client`, şifreli dışa aktarım için `age` ayrıca gerekir.
+Nginx ve Certbot isteğe bağlı paketlerdir (`Suggests`); normal APT kurulumunda otomatik kurulmaz. Nginx'i yalnız kullanılacağı makineye kurun. VPN AutoSign kullanılacaksa Certbot Hoodmin makinesinde gerekir; panelin HTTPS sertifikası ayrı ters vekilde yönetiliyorsa o işlem için gereken araçları ters vekil makinesine kurun. PostgreSQL, PostgreSQL istemci araçları ve age de zorunlu paket bağımlılığı değildir. `pg_dump` ile elle veya otomatik yükseltme öncesi yedek için uygun sürümde `postgresql-client`, şifreli dışa aktarım için `age` ayrıca gerekir.
 
 ## 3. Bağlantı, veritabanı ve ilk hesap
 
@@ -82,7 +82,15 @@ hoodmin-cli owner-init --email vpn@example.com
 
 ## 4. Panelin HTTPS sertifikasını alma
 
-Aynı makinedeki Nginx için önce yalnız HTTP bloğu hazırlayın:
+Bu bölüm Nginx ve panel sertifikasını aynı makinede yöneten örnek kurulum içindir. Komutları HTTPS sunumunu yapan makinede çalıştırın. Ayrı ters vekil kullanıyorsanız [ayrı makine sunum kılavuzunu](web-sunumu.md) izleyin; Hoodmin makinesinde Nginx gerekmez. Özel ağ üzerinden Nginx doğrudan Hoodmin'e bağlanır. Arka uçta ayrıca HTTPS köprüsü tercih edilirse kılavuzdaki ek Nginx kurulumu seçilebilir.
+
+Bu örnek için gerekli isteğe bağlı araçları kurun:
+
+```bash
+apt install nginx certbot
+```
+
+Geçerli sertifikanız zaten varsa Certbot gerekmez; Nginx'i ayrıca kurup sonraki bölümde kendi sertifika yollarınızı kullanın. HTTP-01 ile yeni sertifika alacaksanız önce yalnız HTTP bloğu hazırlayın:
 
 ```nginx
 server {
@@ -169,7 +177,7 @@ Tarayıcıdan `https://hoodmin.example.com` adresini açın. İlk sahip e-postas
 
 Veritabanı adı ve rol, bağlantı dizesinden okunur. `hoodmin` sistem hesabı panel giriş hesabı değildir. Yerel soket ve uzak TLS seçenekleri aynı şema/kiracı korumasını kullanır.
 
-Yapılandırma veya veritabanı erişilemiyorsa hizmet kapanmaz. Tarayıcı kısa bir hata gösterir; ayrıntı `journalctl -u hoodmin.service` içindedir. Bağlantı geri geldiğinde otomatik toparlanır. `/healthz` HTTP sürecinin çalıştığını, `/readyz` veritabanı/uygulamanın hazır olduğunu bildirir. Dinleme adresi değişikliği için hizmeti yeniden başlatın.
+Yapılandırma veya veritabanı erişilemiyorsa hizmet kapanmaz. Tarayıcı kısa bir hata gösterir; ayrıntı `journalctl -u hoodmin.service` içindedir. Bağlantı geri geldiğinde otomatik toparlanır. `/healthz` HTTP sürecinin çalıştığını, `/readyz` veritabanı/uygulamanın hazır olduğunu bildirir. `listen` veya `trusted_proxies` değişikliğinde hizmeti yeniden başlatın.
 
 ## Bakım ve kaynak paket
 

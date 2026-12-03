@@ -89,6 +89,12 @@ enum ConfigAction {
 		public_origin: String,
 		#[arg(long, default_value = "127.0.0.1:3080")]
 		listen: std::net::SocketAddr,
+		/// Güvenilir Nginx kaynak IP'si; birden çok kez verilebilir.
+		#[arg(long = "trusted-proxy", conflicts_with = "clear_trusted_proxies")]
+		trusted_proxies: Vec<std::net::IpAddr>,
+		/// Kayıtlı güvenilir vekil listesini temizle.
+		#[arg(long)]
+		clear_trusted_proxies: bool,
 		#[arg(long, default_value = "/var/lib/hoodmin/master.key")]
 		key_file: PathBuf,
 	},
@@ -202,7 +208,7 @@ fn configure(path: &Path, command: ConfigAction) -> Result<()> {
 			println!(
 				"{}",
 				serde_json::to_string_pretty(
-					&serde_json::json!({"listen":s.listen,"public_origin":s.public_origin,"master_key_file":s.master_key_file,"web":s.web,"database":endpoint.as_ref().map(|o|serde_json::json!({"host":o.get_host(),"port":o.get_port(),"database":o.get_database(),"user":o.get_username(),"socket":o.get_socket(),"tls":format!("{:?}",o.get_ssl_mode())}))})
+					&serde_json::json!({"listen":s.listen,"trusted_proxies":s.trusted_proxies,"public_origin":s.public_origin,"master_key_file":s.master_key_file,"web":s.web,"database":endpoint.as_ref().map(|o|serde_json::json!({"host":o.get_host(),"port":o.get_port(),"database":o.get_database(),"user":o.get_username(),"socket":o.get_socket(),"tls":format!("{:?}",o.get_ssl_mode())}))})
 				)?
 			);
 		}
@@ -210,16 +216,26 @@ fn configure(path: &Path, command: ConfigAction) -> Result<()> {
 			database_url_file,
 			public_origin,
 			listen,
+			trusted_proxies,
+			clear_trusted_proxies,
 			key_file,
 		} => {
 			root()?;
+			let previous = Settings::load(path).unwrap_or_default();
 			let s = Settings {
 				database_url: Some(read_secret(&database_url_file)?),
 				master_key_file: key_file,
 				public_origin,
 				listen,
-				backup: Settings::load(path).unwrap_or_default().backup,
-				web: Settings::load(path).unwrap_or_default().web,
+				trusted_proxies: if clear_trusted_proxies {
+					Vec::new()
+				} else if trusted_proxies.is_empty() {
+					previous.trusted_proxies
+				} else {
+					trusted_proxies
+				},
+				backup: previous.backup,
+				web: previous.web,
 			};
 			s.validate()?;
 			if let Ok(previous) = Settings::load(path) {
@@ -242,7 +258,7 @@ fn configure(path: &Path, command: ConfigAction) -> Result<()> {
 			std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o640))?;
 			std::fs::rename(&tmp, path)?;
 			println!(
-				"Yapılandırma kaydedildi. Veritabanı için hoodmin-cli database init, ilk hesap için hoodmin-cli owner-init kullanın."
+				"Yapılandırma kaydedildi. listen/trusted_proxies değiştiyse hoodmin.service hizmetini yeniden başlatın. İlk kurulumda veritabanı için hoodmin-cli database init, ilk hesap için hoodmin-cli owner-init kullanın."
 			);
 		}
 	}

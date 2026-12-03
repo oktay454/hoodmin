@@ -4,6 +4,28 @@ Hoodmin tek Debian paketiyle iki sunum biçimini destekler. İkisi de aynı iste
 
 Arayüz adresleri `/`, `/servers`, `/access-keys`, `/sessions`, `/account` biçimindedir. Sunucu ayrıntısı `/servers/KIMLIK/configuration` olur.
 
+Nginx ve Certbot paket için isteğe bağlıdır (`Suggests`); Hoodmin kurulumu bunları otomatik getirmez. Nginx kullanan makinede ayrıca `apt install nginx` çalıştırın. Ayrı kapsayıcıdaki Nginx, özel ağ üzerinden doğrudan Hoodmin'e bağlanabilir; Hoodmin makinesinde ikinci Nginx gerekmez. Panelin sertifika aracı HTTPS sonlandıran makinede bulunur. VPN AutoSign için gereken Certbot ise [AutoSign kılavuzuna](autosign.md) göre Hoodmin makinesinde kurulur.
+
+## Ayrı Nginx için dinleme adresi
+
+`/etc/hoodmin/hoodmin.json` dosyasındaki ilgili alanları ayarlayın. Örnekte Hoodmin IP'si `192.0.2.20`, Nginx'in arka uca bağlanırken kullandığı kaynak IP `192.0.2.10` olarak gösterilmiştir; bunları gerçek kapsayıcı IP'leriyle değiştirin:
+
+```json
+"listen": "192.0.2.20:3080",
+"trusted_proxies": ["192.0.2.10"],
+"public_origin": "https://hoodmin.example.com"
+```
+
+Varsayılan dinleyici `127.0.0.1:3080` kalır. Loopback dışındaki bir adres veya `0.0.0.0:3080` seçildiğinde boş olmayan `trusted_proxies` gerekir. Liste CIDR değil, açık IPv4/IPv6 adresleri içerir. Yalnız listedeki soket kaynak IP'leri ve yerel loopback bağlantıları kabul edilir; diğerleri HTTP 403 alır. İstemci IP'si yalnız bu güvenilir bağlantılardan gelen geçerli `X-Real-IP` başlığından alınır; başlık yoksa veya geçersizse soket IP'si kullanılır. Diğer vekil başlıkları uygulamaya aktarılmaz.
+
+```bash
+systemctl restart hoodmin.service
+```
+
+`listen` ve `trusted_proxies` değişiklikleri yeniden başlatma gerektirir. `public_origin`, tarayıcıdaki genel HTTPS adresi olmalıdır. Arka uç portunu güvenlik duvarında da Nginx'in kaynak IP'siyle sınırlandırın. HTTP arka uç bağlantısını yalnız özel/güvenilir ağda kullanın; güvenilmeyen ağdan geçişte aşağıdaki HTTPS köprüsü veya şifreli özel ağ tercih edilir.
+
+Hoodmin statikleri de sunacaksa genel Nginx'te `nginx-hoodmin-remote.conf` örneğini kullanın. Bu örnek bütün istekleri doğrudan `http://192.0.2.20:3080` adresine iletir. Statikleri Nginx sunacaksa aşağıdaki üçüncü biçimi kullanın.
+
 ## Tek statik dizin
 
 Paket, aşağıdaki ağacı root sahipliğinde ve herkesçe okunabilir kurar. Bu dizinde yapılandırma, parola, oturum veya ana anahtar bulunmaz:
@@ -60,12 +82,12 @@ Dosya kopyalanmaz. Nginx doğrudan paketin dizininden okur. Hoodmin yalnız API 
 Yerleşim:
 
 ```text
-Tarayıcı → genel Nginx (statik dosyalar)
-                    └→ HTTPS → arka uç Nginx → loopback Hoodmin
+Tarayıcı → HTTPS → genel Nginx (statik dosyalar)
+                        └→ özel ağ HTTP → Hoodmin
 ```
 
 1. Arka uç makinede Hoodmin'i normal kurun. `public_origin`, tarayıcının kullandığı **genel** HTTPS adresi olmalıdır; arka uç adresi değildir.
-2. Arka uç için Nginx'in erişebildiği bir DNS adı ve bu adı kapsayan HTTPS sertifikası hazırlayın. `deploy/nginx-hoodmin-backend.conf` örneğinde DNS/sertifika yollarını ve `allow 192.0.2.10` satırını genel Nginx'in gerçek çıkış IP'siyle değiştirin. Arka uca ağ erişimini de bu makineyle sınırlandırın. Bu örnek, istemci IP başlığını yalnız izin verilen ön uçtan kabul eder.
+2. Yukarıdaki `listen` ve `trusted_proxies` alanlarını ayarlayın; Hoodmin'i yeniden başlatın. Genel Nginx'in bu özel IP/porta erişimini açın; diğer kaynaklara erişim vermeyin. Arka uçta Nginx veya panel TLS sertifikası gerekmez.
 3. Genel Nginx makinesinde statik dizini kopyalayın. Örnekteki adresi ve sürümü kendi kurulumunuzla eşleştirin. Komutları genel Nginx makinesinde root olarak çalıştırın:
 
 ```bash
@@ -76,8 +98,8 @@ ln -s web-SURUM /usr/share/hoodmin/web
 
 Kopyanın hedef sürüm dizini önceden mevcut olmamalıdır. Bu makinede Hoodmin paketi gerekmez. SSH kopyasında yalnız herkese açık statik dosyalar taşınır; `/etc/hoodmin` veya `/var/lib/hoodmin` kopyalanmaz.
 
-4. Genel makinede `deploy/nginx-hoodmin-static-remote.conf` örneğini kullanın. Genel alan adı/sertifikaları ve arka uç DNS adını değiştirin. `proxy_ssl_name` arka uç sertifikasındaki adla eşleşmelidir. Varsayılan CA deposu genel sertifikalar içindir; özel CA kullanılıyorsa `proxy_ssl_trusted_certificate` için yalnız açık CA dosyasını gösterin. Sertifika doğrulamasını kapatmayın.
-5. İki Nginx'te de `nginx -t` başarılı olduktan sonra yeniden yükleyin. Arka uçta `hoodmin-cli config web --serve-static false` çalıştırın. Arayüz dosyaları artık Hoodmin tarafından sunulmaz.
+4. Genel makinede `deploy/nginx-hoodmin-static-remote.conf` örneğini kullanın. Genel alan adı/sertifikaları ve `proxy_pass` içindeki Hoodmin özel IP/portunu değiştirin.
+5. Genel Nginx'te `nginx -t` başarılı olduktan sonra yeniden yükleyin. Arka uçta `hoodmin-cli config web --serve-static false` çalıştırın. Arayüz dosyaları artık Hoodmin tarafından sunulmaz.
 6. Genel adreste giriş, sunucu ayrıntısı ve API işlemini sınayın. Başka bir arka uç adresi için ikinci bir tarayıcı oturumu veya CORS açmayın.
 
 Yükseltmede yeni sürümü yeni dizine kopyalayın. Önce eşleşen arka uç sürümünü hazırlayın; sonra genel makinede bağlantıyı tek adımda değiştirin:
@@ -105,6 +127,8 @@ Her iki biçimde oturum çerezleri HttpOnly/Secure, kaynak doğrulaması (Origin
 Örneklerin kurulu kopyaları `/usr/share/doc/hoodmin/examples/` altındadır. Web sunum ayarı veritabanı erişiminden bağımsız okunur; çalışan hizmet normalde birkaç saniye içinde değişikliği alır. Dinleme adresi değişikliği yeniden başlatma gerektirir. `hoodmin-cli config set` mevcut web sunum tercihini korur.
 
 ## 4. Ayrı VPS bütün istekleri vekiller
+
+Bu isteğe bağlı bölüm, arka uç bağlantısının da HTTPS olacağı iki Nginx'li yerleşim içindir. Özel ağdaki doğrudan HTTP biçimi için yukarıdaki dinleme ayarı ve `nginx-hoodmin-remote.conf` yeterlidir. Statikler genel Nginx'te, arka uç bağlantısı HTTPS olacaksa `nginx-hoodmin-static-remote-tls.conf` ve `nginx-hoodmin-backend.conf` örneklerini kullanın.
 
 Tarayıcı/agent → genel VPS Nginx → arka uç Nginx → `127.0.0.1:3080` Hoodmin.
 

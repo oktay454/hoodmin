@@ -4,6 +4,7 @@ AutoSign, VPN sunucusunun Let's Encrypt sertifikasını alır ve yeniler. Paneli
 
 ## Ön koşullar
 
+- Certbot, Hoodmin hizmetinin çalıştığı makinede ayrıca kurulu olmalıdır: `apt install certbot`. Hoodmin paketi Certbot'u otomatik kurmaz; AutoSign kullanmıyorsanız gerekmez. VPN makinesinde veya ayrı panel ters vekilinde bulunan Certbot bu gereksinimin yerini tutmaz.
 - VPN sunucusu Hoodmin'e bağlı ve çevrimiçi olmalıdır.
 - Kullanılacak FQDN'in DNS kayıtları VPN sunucusuna gitmelidir; IP adresi veya joker alan adı kabul edilmez.
 - İnternetten TCP 80, VPN sunucusunun HTTP-01 dinleyicisine ulaşmalıdır. NAT/güvenlik duvarı ve varsa IPv6 yolunu kontrol edin.

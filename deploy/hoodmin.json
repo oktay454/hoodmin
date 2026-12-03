@@ -3,6 +3,7 @@
 	"master_key_file": "/var/lib/hoodmin/master.key",
 	"public_origin": "https://hoodmin.example.invalid",
 	"listen": "127.0.0.1:3080",
+	"trusted_proxies": [],
 	"web": {
 		"serve_static": true,
 		"directory": "/usr/share/hoodmin/web"

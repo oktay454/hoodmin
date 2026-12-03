@@ -8,9 +8,8 @@ Rules-Requires-Root: no
 
 Package: hoodmin
 Architecture: any
-Depends: ${shlibs:Depends}, ${misc:Depends}, adduser, ca-certificates, certbot, curl (>= 8.4), openssh-client, openssl
-Recommends: nginx
-Suggests: age, postgresql-client
+Depends: ${shlibs:Depends}, ${misc:Depends}, adduser, ca-certificates, curl (>= 8.4), openssh-client, openssl
+Suggests: age, certbot, nginx, postgresql-client
 Description: independent VpnHood-compatible VPN management panel
  Rust management service with tenant isolation, access policies,
  encrypted server credentials and a web interface in Turkish, Arabic

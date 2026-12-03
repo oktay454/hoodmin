@@ -34,6 +34,15 @@ Yapılandırma varsayılan `/etc/hoodmin/hoodmin.json` dosyasındadır; `--confi
 
 `service start|stop|restart|status|enable|disable` yerel systemd hizmetini yönetir. Değişiklikler root gerektirir.
 
+Ayrı Nginx kapsayıcısı için dinleme adresi ve güvenilir vekil IP'si kaydedilebilir. Örnek IP'leri kendi adreslerinizle değiştirin:
+
+```bash
+hoodmin-cli config set --database-url-file /root/hoodmin-db.url --public-origin https://hoodmin.example.com --listen 192.0.2.20:3080 --trusted-proxy 192.0.2.10
+systemctl restart hoodmin.service
+```
+
+`--trusted-proxy` birden çok kez verilebilir. Belirtilmezse mevcut liste korunur; `--clear-trusted-proxies` listeyi temizler. Loopback dışında dinlemek için en az bir vekil IP'si gerekir. `config show` bu listeyi de gösterir. Dinleme ve vekil değişiklikleri yeniden başlatma gerektirir. [Nginx yerleşimi](web-sunumu.md).
+
 ## Otomatik yükseltme
 
 ```bash

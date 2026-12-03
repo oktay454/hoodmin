@@ -1,3 +1,19 @@
+hoodmin (0.5.1-1~deb13u1) unstable; urgency=medium
+
+  * Allow network listeners with explicit trusted reverse-proxy addresses.
+  * Check socket peers before trusting client IP headers or dispatching
+    requests.
+  * Add direct remote Nginx examples without requiring a backend Nginx.
+
+ -- Hoodmin maintainers <vpn@oktayaktogan.com.tr>  Thu, 03 Dec 2026 12:00:00 +0300
+
+hoodmin (0.5.0-3~deb13u1) unstable; urgency=medium
+
+  * Suggest Certbot and Nginx instead of installing them by default.
+  * Document optional AutoSign and web-server package placement.
+
+ -- Hoodmin maintainers <vpn@oktayaktogan.com.tr>  Fri, 27 Nov 2026 12:00:00 +0300
+
 hoodmin (0.5.0-2~deb13u1) unstable; urgency=medium
 
   * License Hoodmin under GNU GPL version 3 or later.

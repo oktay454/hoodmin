@@ -70,7 +70,7 @@ def exercise(root, work, origin, config, proxy, processes, server, log, context,
 		if mode == 'local':
 			text = template('nginx-hoodmin-static.conf')
 		else:
-			text = template('nginx-hoodmin-static-remote.conf').replace('/usr/share/hoodmin/web', str(copy))
+			text = template('nginx-hoodmin-static-remote-tls.conf').replace('/usr/share/hoodmin/web', str(copy))
 			text = text.replace('proxy_pass https://hoodmin-backend.example.com;', 'proxy_pass https://127.0.0.1:3460;').replace('proxy_ssl_name hoodmin-backend.example.com;', 'proxy_ssl_name localhost;').replace('/etc/ssl/certs/ca-certificates.crt', f'"{work}/tls/ca.crt"')
 			backend = template('nginx-hoodmin-backend.conf').replace('listen 127.0.0.1:3459 ssl;', 'listen 127.0.0.1:3460 ssl;').replace('192.0.2.10', '127.0.0.1').replace('/etc/letsencrypt/live/hoodmin-backend.example.com/fullchain.pem', f'"{work}/tls/server.crt"').replace('/etc/letsencrypt/live/hoodmin-backend.example.com/privkey.pem', f'"{work}/tls/server.key"')
 			text += '\n' + backend

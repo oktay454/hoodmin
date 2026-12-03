@@ -2,13 +2,15 @@ use crate::{config::Settings, store::Store};
 use anyhow::Result;
 use axum::{
 	Router,
-	extract::{Request, State},
-	http::{StatusCode, header},
+	extract::{ConnectInfo, Request, State},
+	http::{HeaderValue, StatusCode, header},
+	middleware::{self, Next},
 	response::{IntoResponse, Response},
 	routing::get,
 };
 use clap::Parser;
 use std::{
+	net::{IpAddr, SocketAddr},
 	path::PathBuf,
 	sync::{
 		Arc,
@@ -24,8 +26,48 @@ use tower::ServiceExt;
 struct Args {
 	#[arg(long,default_value=crate::config::DEFAULT_FILE)]
 	config: PathBuf,
-	#[arg(long, default_value = "127.0.0.1:3080")]
-	listen: std::net::SocketAddr,
+	#[arg(long)]
+	listen: Option<SocketAddr>,
+}
+#[derive(Clone)]
+struct ProxyAccess(Vec<IpAddr>);
+
+async fn proxy_access(
+	State(access): State<ProxyAccess>,
+	ConnectInfo(peer): ConnectInfo<SocketAddr>,
+	mut request: Request,
+	next: Next,
+) -> Response {
+	let peer = crate::config::normalize_ip(peer.ip());
+	if !peer.is_loopback()
+		&& !access
+			.0
+			.iter()
+			.any(|ip| crate::config::normalize_ip(*ip) == peer)
+	{
+		return StatusCode::FORBIDDEN.into_response();
+	}
+	let client = request
+		.headers()
+		.get("x-real-ip")
+		.and_then(|value| value.to_str().ok())
+		.and_then(|value| value.parse::<IpAddr>().ok())
+		.map(crate::config::normalize_ip)
+		.unwrap_or(peer);
+	let headers = request.headers_mut();
+	for name in [
+		"forwarded",
+		"x-forwarded-for",
+		"x-forwarded-host",
+		"x-forwarded-proto",
+	] {
+		headers.remove(name);
+	}
+	headers.insert(
+		"x-real-ip",
+		HeaderValue::from_str(&client.to_string()).expect("IP address header"),
+	);
+	next.run(request).await
 }
 #[derive(Clone, Default)]
 struct Runtime {
@@ -40,15 +82,9 @@ pub async fn run() -> Result<()> {
 		.init();
 	let args = Args::parse();
 	let settings = Settings::load(&args.config).unwrap_or_default();
-	let listen = if args.listen != "127.0.0.1:3080".parse::<std::net::SocketAddr>()? {
-		args.listen
-	} else {
-		settings.listen
-	};
-	anyhow::ensure!(
-		listen.ip().is_loopback(),
-		"Hizmet yalnız loopback üzerinde dinleyebilir."
-	);
+	let listen = args.listen.unwrap_or(settings.listen);
+	settings.validate_listen(listen)?;
+	let access = ProxyAccess(settings.trusted_proxies.clone());
 	let listener = tokio::net::TcpListener::bind(listen).await?;
 	let runtime = Runtime {
 		web: Arc::new(RwLock::new(settings.web)),
@@ -61,16 +97,20 @@ pub async fn run() -> Result<()> {
 		.route("/api/status", get(readiness))
 		.fallback(dispatch)
 		.with_state(runtime)
+		.layer(middleware::from_fn_with_state(access, proxy_access))
 		.layer(axum::middleware::from_fn(crate::web::security));
 	tracing::info!(%listen,"Hoodmin HTTP hizmeti hazır");
-	axum::serve(listener, router)
-		.with_graceful_shutdown(async {
-			let mut terminate =
-				tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
-					.expect("SIGTERM");
-			tokio::select! { _=tokio::signal::ctrl_c()=>{},_=terminate.recv()=>{} }
-		})
-		.await?;
+	axum::serve(
+		listener,
+		router.into_make_service_with_connect_info::<SocketAddr>(),
+	)
+	.with_graceful_shutdown(async {
+		let mut terminate =
+			tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+				.expect("SIGTERM");
+		tokio::select! { _=tokio::signal::ctrl_c()=>{},_=terminate.recv()=>{} }
+	})
+	.await?;
 	Ok(())
 }
 async fn readiness(State(state): State<Runtime>) -> Response {
@@ -235,4 +275,114 @@ async fn initialize(settings: &Settings) -> Result<Store> {
 	crate::config::check_schema(&pool).await?;
 	let vault = crate::rotation::bind(&pool, vault).await?;
 	Ok(Store { pool, vault })
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+	use axum::{
+		body::{Body, to_bytes},
+		http::HeaderMap,
+	};
+
+	fn app() -> Router {
+		Router::new()
+			.route(
+				"/",
+				get(|headers: HeaderMap| async move {
+					for name in [
+						"forwarded",
+						"x-forwarded-for",
+						"x-forwarded-host",
+						"x-forwarded-proto",
+					] {
+						assert!(!headers.contains_key(name));
+					}
+					headers["x-real-ip"].to_str().unwrap().to_owned()
+				}),
+			)
+			.layer(middleware::from_fn_with_state(
+				ProxyAccess(vec!["192.0.2.10".parse().unwrap()]),
+				proxy_access,
+			))
+	}
+
+	fn request(peer: &str, client: Option<&str>) -> Request {
+		let mut request = Request::builder()
+			.uri("/")
+			.header("forwarded", "for=192.0.2.10")
+			.header("x-forwarded-for", "192.0.2.10")
+			.header("x-forwarded-host", "spoofed.example")
+			.header("x-forwarded-proto", "https")
+			.body(Body::empty())
+			.unwrap();
+		request
+			.extensions_mut()
+			.insert(ConnectInfo(peer.parse::<SocketAddr>().unwrap()));
+		if let Some(client) = client {
+			request
+				.headers_mut()
+				.insert("x-real-ip", client.parse().unwrap());
+		}
+		request
+	}
+
+	#[tokio::test]
+	async fn untrusted_peer_cannot_claim_a_proxy_address() {
+		let response = app()
+			.oneshot(request("198.51.100.20:54321", Some("192.0.2.10")))
+			.await
+			.unwrap();
+		assert_eq!(response.status(), StatusCode::FORBIDDEN);
+	}
+
+	#[tokio::test]
+	async fn trusted_proxy_supplies_one_valid_client_ip() {
+		for peer in ["192.0.2.10:54321", "[::ffff:192.0.2.10]:54321"] {
+			let response = app()
+				.oneshot(request(peer, Some("198.51.100.5")))
+				.await
+				.unwrap();
+			assert_eq!(response.status(), StatusCode::OK);
+			assert_eq!(
+				to_bytes(response.into_body(), 128).await.unwrap(),
+				"198.51.100.5"
+			);
+		}
+	}
+
+	#[tokio::test]
+	async fn invalid_forwarded_client_falls_back_to_socket_peer() {
+		for client in [None, Some("invalid"), Some("198.51.100.5, 192.0.2.10")] {
+			let response = app()
+				.oneshot(request("192.0.2.10:54321", client))
+				.await
+				.unwrap();
+			assert_eq!(
+				to_bytes(response.into_body(), 128).await.unwrap(),
+				"192.0.2.10"
+			);
+		}
+	}
+
+	#[tokio::test]
+	async fn local_proxy_and_health_probes_keep_working() {
+		for peer in ["127.0.0.1:54321", "[::1]:54321", "[::ffff:127.0.0.1]:54321"] {
+			let response = app()
+				.oneshot(request(peer, Some("198.51.100.5")))
+				.await
+				.unwrap();
+			assert_eq!(response.status(), StatusCode::OK);
+			assert_eq!(
+				to_bytes(response.into_body(), 128).await.unwrap(),
+				"198.51.100.5"
+			);
+		}
+	}
+
+	#[tokio::test]
+	async fn missing_socket_identity_fails_closed() {
+		let response = app().oneshot(Request::new(Body::empty())).await.unwrap();
+		assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
+	}
 }
