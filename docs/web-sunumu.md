@@ -1,10 +1,10 @@
 # Arayüzü Hoodmin veya Nginx ile sunma
 
-Hoodmin tek Debian paketiyle iki sunum biçimini destekler. İkisi de aynı istemci taraflı uygulamayı (SPA) kullanır; bütün ekranlar tarayıcıda oluşturulur. Yönetim API'si `/api/manage`, VPN sunucusu protokolü `/api/agent` altındadır. Tarayıcı ve API aynı genel HTTPS alan adını kullanır; ayrı CORS veya ikinci oturum yapılandırması gerekmez.
+Hoodmin tek Debian paketiyle iki sunum biçimini destekler. İkisi de aynı istemci taraflı uygulamayı (SPA) kullanır; bütün ekranlar tarayıcıda oluşturulur. Yönetim API'si `/api/manage`, VPN sunucusu protokolü `/api/agent` ve `/api/tower` altındadır. Tarayıcı ve API aynı genel HTTPS alan adını kullanır; ayrı CORS veya ikinci oturum yapılandırması gerekmez.
 
 Arayüz adresleri `/`, `/servers`, `/access-keys`, `/sessions`, `/account` biçimindedir. Sunucu ayrıntısı `/servers/KIMLIK/configuration` olur.
 
-Nginx ve Certbot paket için isteğe bağlıdır (`Suggests`); Hoodmin kurulumu bunları otomatik getirmez. Nginx kullanan makinede ayrıca `apt install nginx` çalıştırın. Ayrı kapsayıcıdaki Nginx, özel ağ üzerinden doğrudan Hoodmin'e bağlanabilir; Hoodmin makinesinde ikinci Nginx gerekmez. Panelin sertifika aracı HTTPS sonlandıran makinede bulunur. VPN AutoSign için gereken Certbot ise [AutoSign kılavuzuna](autosign.md) göre Hoodmin makinesinde kurulur.
+Nginx paket için isteğe bağlıdır (`Suggests`); Hoodmin kurulumu otomatik getirmez. Nginx kullanan makinede ayrıca `apt install nginx` çalıştırın. Ayrı kapsayıcıdaki Nginx, özel ağ üzerinden doğrudan Hoodmin'e bağlanabilir; Hoodmin makinesinde ikinci Nginx gerekmez. Panelin sertifika aracı HTTPS sonlandıran makinede bulunur. VPN [AutoSign](autosign.md) istemcisi Hoodmin’de yerleşiktir; bunun için Certbot kurulmaz.
 
 ## Ayrı Nginx için dinleme adresi
 
@@ -179,3 +179,7 @@ Arka uçtan Rust'a `X-Forwarded-For $remote_addr` yazılmalıdır. İstemcinin k
 Genel ve arka uç sertifikalarının ikisinin de yenilemesini izleyin. WAF kullanılıyorsa agent ve yükleme isteklerinin gerçek içerik türlerini koruyun; şifreli düz metni otomatik JSON'a dönüştürmeyin. Ürünün standart veri biçimini vekil güvenlik kuralına göre değiştirmeyin.
 
 Alan adı değişince panel oturumu yeniden açılır. Bağlı VPN sunucularının yönetim kök adreslerini de güncelleyin; çerez ve agent yapılandırması kendiliğinden başka alan adına taşınmaz.
+
+## Hazırlık sırasında arayüz
+
+Hoodmin’in sabit yayımı etkinse (`hoodmin-cli config web --serve-static true`), Nginx bütün istekleri Hoodmin’e iletebilir. Veritabanı veya yükseltme hazırlığı sürerken sayfalar ve sabit dosyalar sunulmaya devam eder. Kullanıcı tema ve dil seçimi bulunan bir hazırlık ekranı görür; ekran beş saniyede bir kontrol edip normal akışa geçer. API’nin hazırlık sırasında döndürdüğü 503 JSON yanıtı tarayıcıya düz bir hata sayfası olarak gösterilmez. Ayrı Nginx statik yayımında da aynı arayüz davranışı geçerlidir.

@@ -43,7 +43,11 @@ Bunlar **ayrılmış QA ortamı** içindir; üretimde doğrudan çalıştırmay�
 | `tests/notification_fixture.py` | Yalnız QA içinde geçici IP/DNS/CA ve bağımsız TLS webhook/SMTPS alıcıları; gerçek TLS doğrulamasıyla teslim. Üst betiğin sonlandırma bloğu geçici ayarları kaldırır. |
 | `tests/static_serving.py` | Üstteki izole betikle paket Nginx örnekleri, dahili/statik/ayrı HTTPS sunum, gerçek dosya kopyası, derin bağlantı, 404, durdurulmuş hizmet ve yanlış arka uç sertifika adı. |
 | `tests/test_network_listener.py /MUTLAK/YOL/hoodmin.deb` | QA makinesinde paketi kurmadan geçici dizine açar; boş vekil listesiyle ağda dinleme, doğrudan bağlantılar, IP/CIDR yapılandırmasını okuma ve tek Nginx ile doğrudan HTTP arka uç/HTTPS ön uç sunumunu sınar. Vekil başlığı güveni Rust birim sınamalarında ayrıca denetlenir. Mevcut hizmetleri değiştirmez; Nginx/OpenSSL araçları ve loopback dışı IPv4 gerekir. |
-| `tests/test_upgrade_ui.mjs` | Yerel statik arayüz ve sahte 503 API ile beş yükseltme mesajı; Türkçe/İngilizce/Arapça, RTL ve tek hata kartı. Üretim hesabı gerekmez. |
+| `tests/test_upgrade_ui.mjs` | Yerel statik arayüz ve sahte 503 API ile beş hazırlık durumu; Türkçe/İngilizce/Arapça, RTL, tema/dil kontrolleri, mobil taşma ve otomatik giriş ekranına geçiş. Üretim hesabı gerekmez. |
+| `tests/test_server_management.py` | Üstteki izole runtime düzeneğinde kurulum komutunu tekrar alma, UTC sertifika tarihi, silmede rol/kiracı/CSRF/onay sınırları, aktif iş/yayım engelleri ve bağlı VPN kayıtlarının işlemsel temizliği. Doğrudan üretimde çalıştırılmaz. |
+| `tests/real_server_fixture.py` | `HOODMIN_QA_VPNHOOD_DISTRIBUTION` resmî hazır 9.1.878 dağıtım dizinini gösteriyorsa üstteki sınama bunu geçici alanda ayrıcalıksız çalıştırır; gerçek `/api/tower` yapılandırma/durum onayını bekler ve süreci/dosyaları temizler. Paket kurmaz, üretim hizmetini başlatmaz. VPN istemcisiyle uçtan uca trafik sınamasının yerine geçmez. |
+| `tests/test_server_management_ui.mjs` | Sahte API ile Chromium'da üç dilde tarih/saat dilimi, JSON'dan ayrı kopyalanabilir kurulum komutu, mobil taşma ve sunucu silme onayı. Debian Node.js 20 için `node --experimental-websocket tests/test_server_management_ui.mjs` kullanın. |
+| `tests/test_native_acme.py` | Yerel, bağımsız Pebble test CA’sı gerçek HTTP-01 yanıtını alır. Kayıtlı hesaptan/talepten devam, sertifika önbelleği, ARI, yenileme, iletişim güncelleme, hatalı anahtar reddi ve PFX dönüşümü sınanır. |
 | `tests/test_spa.mjs` | Gerçek API'ye bağlı Chromium'da giriş, ekranlar, 47 alan, onay, tema/dil/RTL ve mobil taşma. Node.js'in yerel DevTools protokolü kullanılır; npm bağımlılığı yoktur. |
 | `scripts/test-contract.sh`, `tests/ContractProbe` | Hazır .NET türleriyle protokol/anahtar/istemci kanıtı karşılaştırması; ayrıca ayrılmış hedef/veritabanı ister. |
 | `tests/ConnectionProbe`, `tests/UdpProbe` | Hazır VPN'e gerçek istemci veri yolu/TCP/UDP/QUIC. |
@@ -61,3 +65,19 @@ Paketin sır içermediğini, hizmetin ayrıcalıksız olduğunu, yeni kurulumun 
 Hoodmin kaynak kodu ve belgeleri GPL-3.0-or-later kapsamındadır. [Lisans metni](../LICENSE). Rust bağımlılıkları kendi lisanslarıyla gelir. Paket derlemesi, Cargo bildirimlerini `dependency-licenses.json` dosyasına ve kilitli bağımlılıkların lisans metinlerini `dependency-notices/` dizinine yerleştirir. Debian sistem kitaplıklarının bildirimleri kendi paketlerinde bulunur.
 
 İkili paket dağıtımında, o pakete karşılık gelen kaynak kodunu ve derleme dosyalarını GPL'nin kaynak sağlama koşullarına uygun biçimde erişilebilir kılın. VpnHood kaynak ve hazır dağıtımı ayrı projeye aittir.
+
+## Yerleşik ACME sınaması
+
+Sınama makinesine Let’s Encrypt’in [resmî Pebble dağıtımından](https://github.com/letsencrypt/pebble/releases) Linux mimarisine uygun ikiliyi ayrı çalışma dizinine alın, yayımlanan SHA-256 özetiyle doğrulayın ve çalıştırılabilir yapın. Üretim hizmeti kurmayın. Var olan Rust, Python 3 ve OpenSSL araçlarıyla:
+
+```bash
+HOODMIN_QA_PEBBLE=/AYRI_QA_DIZINI/pebble python3 tests/test_native_acme.py
+```
+
+Betik geçici TLS sertifikası, CA ve HTTP-01 yanıtlayıcısını yalnız loopback üzerinde çalıştırır; sistem güven deposunu değiştirmez ve dış CA’ya talep göndermez. TLS doğrulaması kapatılmaz. Gerçek HTTP-01 doğrulaması kullanılır; `PEBBLE_VA_ALWAYS_VALID` etkinleştirilmez. Süreçler ve geçici dosyalar çıkışta temizlenir. Başarısız nonce, CA’nın normal test davranışı kapsamında yeniden denenir.
+
+Boş Debian QA makinesindeki veritabanı/anahtar bütünleşmesi için `HOODMIN_QA_NATIVE_ACME=1 HOODMIN_TEST_SKIP_REGRESSION=1 python3 tests/test_runtime_cli.py` kullanın. Şifreli ACME kontrol noktaları, sona ermiş iş kirası, kiracı RLS ayrımı ve gerçek anahtar döndürme bu geçici PostgreSQL ortamında sınanır. Bu betik yapılandırılmış panelde çalıştırılmamalıdır. [Kitaplık seçimi](acme-kitapligi.md).
+
+Son geçişin dar kapsamlı paket sınaması için `HOODMIN_QA_UPGRADE_SMOKE=1 python3 tests/test_package_upgrade.py /ESKI/hoodmin.deb /YENI/hoodmin.deb` kullanılabilir. Bu kip gerçek paket yükseltmesini, uzak veritabanı kesintisinden sonra otomatik geçişi ve VPN kimliklerinin korunmasını doğrular; eski sürüme özel hata enjeksiyonu bölümlerini çalıştırmaz.
+
+Paket yönetimini uygulama hazırlığından bağımsız sınamak için `HOODMIN_QA_UPGRADE_ASYNC=1 python3 tests/test_package_upgrade.py /ESKI/hoodmin.deb /YENI/hoodmin.deb` kullanın. Bu kip, yedekleme hatası sırasında kurulmuş paket durumu ve temiz dpkg denetimi, arka plan tekrarları, eksik mevcut anahtarın yeniden üretilmemesi, hatalı şema/yapılandırma ve müdahalesiz toparlanmayı sınar. Gerçek Nginx bütün istekleri Hoodmin’e iletir; sayfalar/sabit dosyalar erişilebilirken API hazırlığı kapalı kalır. İsteğe bağlı `HOODMIN_QA_PREVIOUS_FAILED_DEB` ile önce eski paketin yarım kalan kurulumunu oluşturup yeni paketin bunu tamamladığı doğrulanır. Yalnız boş QA ortamında çalıştırın.

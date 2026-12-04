@@ -12,6 +12,7 @@ import shutil
 import signal
 import ssl
 import subprocess
+import sys
 import tempfile
 import time
 import urllib.error
@@ -50,6 +51,8 @@ def check(value, message):
 
 def run(args, expected=0, **kwargs):
 	result = subprocess.run([str(a) for a in args], text=True, capture_output=True, **kwargs)
+	if args[0] == 'cargo' and result.returncode:
+		print(result.stdout[-4000:], flush=True)
 	assert (result.returncode == 0) == (expected == 0), (args[0:3], result.stderr[-1500:])
 	return result
 
@@ -69,13 +72,18 @@ def request(path, data=None, headers=None):
 	with response:
 		return response.status, response.read().decode()
 
-def wait_ready(ready=True):
+def wait_ready(ready=True, stable_seconds=0):
+	stable_since = None
 	expected = 200 if ready else 503
-	for _ in range(35):
+	for _ in range(80 if stable_seconds else 35):
 		try:
 			code, _ = request('/readyz')
 			if code == expected:
-				return
+				stable_since = stable_since or time.monotonic()
+				if time.monotonic()-stable_since >= stable_seconds:
+					return
+			else:
+				stable_since = None
 			detail = f'HTTP {code}'
 		except OSError as error:
 			detail = str(error)
@@ -113,7 +121,9 @@ try:
 	shutil.copy2(ROOT / 'deploy/upgrade.json', PATHS[0] / 'upgrade.json')
 	(PATHS[0] / 'upgrade.json').chmod(0o600)
 	postinst=WORK/'postinst';postinst.write_text((ROOT/'debian/hoodmin.postinst').read_text().split('#DEBHELPER#')[0]);run(['sh',postinst,'configure',''])
-	check('postgresql' not in next(l for l in (ROOT / 'debian/control').read_text().splitlines() if l.startswith('Depends:')), 'No PostgreSQL server/client package dependency')
+	dependencies = next(l for l in (ROOT / 'debian/control').read_text().splitlines() if l.startswith('Depends:')).removeprefix('Depends:').split(',')
+	dependencies = [dependency.strip().split()[0] for dependency in dependencies]
+	check('postgresql-client' in dependencies and 'postgresql' not in dependencies, 'PostgreSQL client is mandatory for migration backups; the server remains independent')
 	log = LOG.open('wb')
 	server = subprocess.Popen(['runuser', '-u', 'hoodmin', '--', str(BINARIES[0]), '--config', str(CONFIG), '--listen', '127.0.0.1:3108'], stdout=log, stderr=log, start_new_session=True)
 	PROCESSES.append(server)
@@ -185,6 +195,7 @@ http {{
 	check(app_password not in cli('config', 'show').stdout, 'CLI configuration output redacts the database password')
 	cli('database', 'init', '--admin-url-file', admin_file)
 	cli('database', 'init', '--admin-url-file', admin_file)
+
 	admin_upgrade=private(WORK/'upgrade-admin.url',admin_url.replace('/postgres?','/hoodmin?'))
 	cli('upgrade','--configure','--admin-url-file',admin_upgrade)
 	policy_path = PATHS[0] / 'upgrade.json'
@@ -195,6 +206,16 @@ http {{
 	cli('upgrade','--configure')
 	cli('upgrade')
 	check(json.loads(cli('upgrade','--status').stdout)['phase']=='ready','Upgrade worker validates current schema before API readiness')
+	if os.environ.get('HOODMIN_QA_NATIVE_ACME') == '1':
+		run(['cargo','test','--locked','--lib','database_checkpoint_lease_tenant_and_rotation','--','--ignored'],
+			env=dict(ENV, HOODMIN_QA_CONFIG=str(CONFIG)))
+		wait_ready(stable_seconds=12)
+		check(True, 'Native ACME checkpoints enforce leases, tenant isolation, encryption and key rotation')
+		run(['cargo','test','--locked','--lib','certificate_cleanup_restores_before_apply_and_recovers_old_jobs','--','--ignored'],
+			env=dict(ENV,HOODMIN_QA_CONFIG=str(CONFIG),HOODMIN_QA_WORK=str(WORK)))
+		check(True, 'AutoSign restores HTTP-01 before PFX apply and recovers already deployed certificates without new CA orders')
+
+
 	check(run(['runuser','-u','hoodmin','--','cat',policy_path],expected=1).returncode != 0,
 		'Web account cannot read the inline upgrade administrator credentials')
 	legacy = private(WORK / 'legacy-upgrade.url', policy['admin_url'])
@@ -286,6 +307,11 @@ http {{
 	NOTIFICATION_FIXTURE=NotificationFixture(WORK,run)
 	NOTIFICATION_FIXTURE.start()
 	regression_env = dict(ENV, HOODMIN_QA_WORK=str(WORK), HOODMIN_QA_CONFIG=str(CONFIG), HOODMIN_QA_OWNER=str(OWNER), HOODMIN_QA_PORT=PORT, VHM_TEST_ISOLATED='1', VHM_TEST_ORIGIN=ORIGIN, VHM_TEST_CA=str(TLS / 'ca.crt'), VHM_TEST_DATABASE_URL=app_url, VHM_TEST_AGENT_ORIGIN='http://127.0.0.1:3108', PGPORT=PORT)
+	result = subprocess.run(['python3', str(ROOT / 'tests/test_server_management.py')], env=regression_env, capture_output=True, text=True)
+	print(result.stdout, flush=True)
+	if result.returncode:
+		print(result.stderr[-2000:], flush=True)
+	check(result.returncode == 0, 'Server installation/certificate/removal integration')
 	for script in ([] if os.environ.get('HOODMIN_TEST_SKIP_REGRESSION') else ['test_operations.py']):
 		result = subprocess.run(['python3', str(ROOT / 'tests' / script)], env=regression_env, capture_output=True, text=True)
 		if result.returncode:
@@ -294,6 +320,15 @@ http {{
 	check(app_password not in LOG.read_text() and admin_password not in LOG.read_text(), 'Server log retains diagnostics without database passwords')
 
 	backup_admin = private(WORK / 'backup-admin.url', admin_url.replace('/postgres?', '/hoodmin?'))
+	bad_backup_admin = private(WORK / 'wrong-backup-ca.url', backup_admin.read_text().replace(str(PATHS[0] / 'db-ca.crt'), str(TLS / 'ca.crt')))
+	failed_backup = cli('backup', 'create', '--admin-url-file', bad_backup_admin, '--directory', WORK / 'failed-backups', expected=1)
+	logs = list((WORK / 'failed-backups').glob('*/pg_dump.log'))
+	check(len(logs)==1 and 'pg_dump:' in logs[0].read_text() and 'pg_dump:' in failed_backup.stderr,
+		'Failed TLS backup retains the actual pg_dump error in a private log and CLI diagnostic')
+	check(logs[0].stat().st_mode & 0o777 == 0o600 and not (logs[0].parent/'hoodmin-backup.json').exists()
+		and (logs[0].parent/'database.dump.partial').exists(), 'Failure log is private; incomplete dump never becomes a completed backup')
+	check(admin_password not in logs[0].read_text()+failed_backup.stderr and app_password not in logs[0].read_text()+failed_backup.stderr,
+		'pg_dump diagnostics do not disclose application or administrator passwords')
 	backup = Path(cli('backup', 'create', '--admin-url-file', backup_admin, '--directory', WORK / 'backups').stdout.strip())
 	check((backup / 'database.dump').stat().st_size > 0 and (backup / 'configuration/db-ca.crt').exists() and (backup / 'master.key').read_bytes() == Path('/var/lib/hoodmin/master.key').read_bytes(), 'Remote native CLI backup includes database, config CA and exact master key')
 	identity = WORK / 'recovery.agekey'
@@ -317,6 +352,10 @@ http {{
 	api('logout')
 	check(not (WORK / 'session.json').exists(), 'CLI logout revokes and removes its human session')
 finally:
+	if sys.exc_info()[0] is not None and LOG.exists():
+		retained = ROOT / 'work/runtime-last-service.log'
+		shutil.copy2(LOG,retained)
+		retained.chmod(0o600)
 	if NOTIFICATION_FIXTURE:
 		NOTIFICATION_FIXTURE.close()
 	for process in reversed(PROCESSES):

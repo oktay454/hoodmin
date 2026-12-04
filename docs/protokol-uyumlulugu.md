@@ -1,6 +1,6 @@
 # VpnHood protokol başvurusu
 
-Alan kataloğunun VpnHood kaynak kaydı (commit) `fec557a91908ffe27e238e7e6375a8ead997d2a4`. Hazır sunucu: **9.0.856**. Sunucu kurulumu resmî hazır dağıtımı kullanır; .NET projeleri sözleşme/istemci sınaması içindir.
+Alan kataloğunun VpnHood kaynak kaydı (commit) `fec557a91908ffe27e238e7e6375a8ead997d2a4`; katalog ve istemci sözleşmesi başvurusu **9.0.856** sürümüdür. **9.1.878** resmî hazır sunucusuyla Tower üzerinden yapılandırma alma ve uygulama/durum bildirimi de sınanır. Sunucu kurulumu resmî hazır dağıtımı kullanır; .NET projeleri sözleşme/istemci sınaması içindir.
 
 Makinece okunabilir alan kataloğu: `crates/protocol/contract-catalog.json`. Katalog kaynak dosyalarının SHA-256 özetlerini içerir; kurulum dosyalarını veya sırları okumaz. Yenilemek için `VPNHOOD_SOURCE` değişkenine VpnHood kaynak dizininin mutlak yolunu verin.
 
@@ -10,7 +10,7 @@ python3 scripts/catalog-contract.py "$VPNHOOD_SOURCE" crates/protocol/contract-c
 
 ## Sunucunun aldığı komutlar
 
-`HttpAccessManager`, verilen kök adresin `/api/agent/` yolunu kullanır. Kimlik `Authorization: Bearer …` başlığındadır.
+`HttpAccessManager`, VpnHood 9.0'da verilen kök adresin `/api/agent/`, 9.1'de `/api/tower/` yolunu kullanır. Hoodmin iki önekte de aynı işleyicileri ve kimlik/kiracı denetimlerini sunar. Kök panel adresini `HttpAccessManager.BaseUrl` olarak kullanın; bu yolları elle eklemeyin. Kimlik `Authorization: Bearer …` başlığındadır. Aşağıdaki yollar her iki önekin altında geçerlidir.
 
 | Yol | Yöntem | Girdi | Yanıt / etkisi |
 |---|---|---|---|

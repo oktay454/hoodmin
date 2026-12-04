@@ -4,7 +4,7 @@ Veritabanı, ana anahtar, yapılandırma ve sertifika dosyalarını birlikte kor
 
 ## 1. Araçlar ve bağlantı
 
-Yedek komutları Rust `hoodmin-cli` içindedir. Veritabanı dökümü için sunucu sürümüne uygun Debian `postgresql-client` (`pg_dump`), şifreleme için ayrıca `age` gerekir. Bunlar Hoodmin paketinin zorunlu bağımlılıkları değildir; kullanacağınız özelliğe göre ayrıca kurun.
+Yedek komutları Rust `hoodmin-cli` içindedir. Veritabanı dökümü için sunucu sürümüne uygun Debian `postgresql-client` (`pg_dump`), şifreleme için ayrıca `age` gerekir. `postgresql-client`, zorunlu yükseltme yedeği nedeniyle Hoodmin ile otomatik kurulur. `age` isteğe bağlıdır; şifreli dışa aktarım kullanacaksanız ayrıca kurun.
 
 Yerel soket bağlantısında `pg_dump` yerel `postgres` hesabıyla çalışır. Uzak PostgreSQL'de uygulama rolü RLS atlayamadığı için bütün kiracıların yönetici yedeğini alamaz; yedek yetkili bağlantıyı ayrı 0600 dosyadan verin. Bu bağlantı dizesi **uygulamanın veritabanını** hedeflemeli ve TCP'de `sslmode=verify-full` kullanmalıdır.
 
@@ -26,17 +26,18 @@ Komut `/var/backups/hoodmin/` altında yeni 0700 dizin oluşturur. `--directory`
 
 | Dosya/dizin | İçerik |
 |---|---|
-| `database.dump` | PostgreSQL özel biçimli dökümü. |
+| `database.dump` | PostgreSQL özel biçimli dökümü; şifreli AutoSign hesap/talep/sertifika kayıtları dahil. |
+| `pg_dump.log` | Varsa parola bilgileri gizlenmiş pg_dump uyarıları veya hata ayrıntısı; yalnız root okuyabilir. |
 | `master.key` | Şifreli yönetim verilerini açan ana anahtar. |
 | `hoodmin.json`, `configuration/` | Yapılandırma ve yapılandırma dizininin kopyası; bağlantı sırları içerebilir. |
-| `acme/` | Varsa AutoSign hesabı, sertifikalar ve özel anahtarlar. |
+| `acme/` | Varsa eski Certbot tabanlı AutoSign’dan kalan geçiş dosyaları. Yerleşik ACME kayıtları veritabanındadır. |
 | `letsencrypt/` | Varsa panelin Certbot dosyaları. |
 | `package-version.txt` | Paket sürümü. |
 | `SHA256SUMS`, `hoodmin-backup.json` | Temel özetler, tüm dosya ağacının bütünlük kaydı ve tamamlanma işareti. |
 
 Yapılandırma dizini dışındaki özel veritabanı TLS dosyalarını ayrıca koruyun; yollarını kurtarma planına ekleyin. Yedek yönetici bağlantı dosyası ve age özel kurtarma kimliği kendiliğinden arşive eklenmez.
 
-Dosya/veritabanı tutarlılığı için çalışan işleri bitirip bakım penceresinde hizmeti durdurarak yedek alın veya kapsayıcının durdurulmuş kopyasını kullanın. Aynı diskteki yedek disk kaybına karşı korumaz. Başarısız döküm `.partial` olarak kalabilir; bunu başarılı yedek saymayın.
+Dosya/veritabanı tutarlılığı için çalışan işleri bitirip bakım penceresinde hizmeti durdurarak yedek alın veya kapsayıcının durdurulmuş kopyasını kullanın. Aynı diskteki yedek disk kaybına karşı korumaz. Başarısız döküm `.partial` olarak kalabilir; bunu başarılı yedek saymayın. İlgili dizindeki `pg_dump.log` dosyası asıl hata ayrıntısını içerir; CLI ve yükseltme günlüğü de kısaltılmış ayrıntıyı gösterir.
 
 ## 3. Şifreli dış kopya
 

@@ -450,6 +450,103 @@ fn rotation_confirmation(hash: &[u8], csrf: &str) -> String {
 	digest.update(csrf.as_bytes());
 	URL_SAFE_NO_PAD.encode(digest.finalize())
 }
+#[derive(Deserialize)]
+struct RemoveServerForm {
+	#[serde(default)]
+	csrf: String,
+	name: String,
+	#[serde(default)]
+	confirmed: bool,
+}
+async fn server_removal(
+	State(state): State<WebState>,
+	headers: HeaderMap,
+	Path(id): Path<Uuid>,
+) -> Result<Response, PanelError> {
+	let user = require(&state, &headers, None, Permission::Admin).await?;
+	let mut tx = state.store.begin(user.tenant).await?;
+	let name: String = query_scalar("SELECT name FROM servers WHERE tenant_id=$1 AND id=$2")
+		.bind(user.tenant)
+		.bind(id)
+		.fetch_optional(&mut *tx)
+		.await?
+		.ok_or(PanelError(StatusCode::NOT_FOUND, "Sunucu bulunamadı."))?;
+	Ok(axum::Json(json!({"id":id,"name":name})).into_response())
+}
+async fn remove_server(
+	State(state): State<WebState>,
+	headers: HeaderMap,
+	Path(id): Path<Uuid>,
+	Form(form): Form<RemoveServerForm>,
+) -> Result<Response, PanelError> {
+	let user = require(&state, &headers, Some(&form.csrf), Permission::Admin).await?;
+	if !form.confirmed {
+		return Err(bad("Sunucuyu silmek için etkilerini okuyup onaylayın."));
+	}
+	let mut tx = state.store.begin(user.tenant).await?;
+	crate::server_profiles::lock(&mut tx, user.tenant).await?;
+	// ACME callbacks lock the order before the server; keep the same lock order.
+	let orders = query("SELECT lease_until>now() AS busy FROM acme_orders WHERE tenant_id=$1 AND server_id=$2 FOR UPDATE")
+		.bind(user.tenant).bind(id).fetch_all(&mut *tx).await?;
+	let name: String =
+		query_scalar("SELECT name FROM servers WHERE tenant_id=$1 AND id=$2 FOR UPDATE")
+			.bind(user.tenant)
+			.bind(id)
+			.fetch_optional(&mut *tx)
+			.await?
+			.ok_or(PanelError(StatusCode::NOT_FOUND, "Sunucu bulunamadı."))?;
+	if form.name != name {
+		return Err(bad("Onay için sunucu adını tam olarak yazın."));
+	}
+	let installing: bool = query_scalar("SELECT EXISTS(SELECT FROM install_jobs WHERE tenant_id=$1 AND server_id=$2 AND status IN ('Queued','Running'))")
+		.bind(user.tenant).bind(id).fetch_one(&mut *tx).await?;
+	if installing
+		|| orders
+			.iter()
+			.any(|row| row.get::<Option<bool>, _>("busy") == Some(true))
+	{
+		return Err(PanelError(
+			StatusCode::CONFLICT,
+			"Devam eden kurulum veya sertifika işlemi tamamlanmadan sunucu silinemez.",
+		));
+	}
+	let published: bool = query_scalar(
+		"SELECT EXISTS(SELECT FROM external_publications WHERE tenant_id=$1 AND seed_id=$2)",
+	)
+	.bind(user.tenant)
+	.bind(id)
+	.fetch_one(&mut *tx)
+	.await?;
+	if published {
+		return Err(PanelError(
+			StatusCode::CONFLICT,
+			"Bu sunucu grup adresi yayımında kullanılıyor. Önce Sunucu grupları → Harici yayım bölümünden ilgili yayım hedefini kaldırın.",
+		));
+	}
+	for statement in [
+		"DELETE FROM ad_rewards WHERE tenant_id=$1 AND session_id IN (SELECT id FROM sessions WHERE tenant_id=$1 AND (server_id=$2 OR token_id IN (SELECT id FROM access_tokens WHERE tenant_id=$1 AND server_id=$2)))",
+		"DELETE FROM sessions WHERE tenant_id=$1 AND (server_id=$2 OR token_id IN (SELECT id FROM access_tokens WHERE tenant_id=$1 AND server_id=$2))",
+		"DELETE FROM access_devices WHERE tenant_id=$1 AND token_id IN (SELECT id FROM access_tokens WHERE tenant_id=$1 AND server_id=$2)",
+		"DELETE FROM access_codes WHERE tenant_id=$1 AND token_id IN (SELECT id FROM access_tokens WHERE tenant_id=$1 AND server_id=$2)",
+		"DELETE FROM access_tokens WHERE tenant_id=$1 AND server_id=$2",
+		"DELETE FROM acme_challenges WHERE tenant_id=$1 AND server_id=$2",
+		"DELETE FROM acme_orders WHERE tenant_id=$1 AND server_id=$2",
+		"DELETE FROM server_samples WHERE tenant_id=$1 AND server_id=$2",
+		"DELETE FROM install_jobs WHERE tenant_id=$1 AND server_id=$2",
+		"DELETE FROM servers WHERE tenant_id=$1 AND id=$2",
+	] {
+		query(statement)
+			.bind(user.tenant)
+			.bind(id)
+			.execute(&mut *tx)
+			.await?;
+	}
+	query("DELETE FROM notification_states WHERE tenant_id=$1 AND resource IN ('server/'||$2,'autosign/'||$2)")
+		.bind(user.tenant).bind(id.to_string()).execute(&mut *tx).await?;
+	auth::audit(&mut tx, &user, "Sunucu silindi", &id.to_string()).await?;
+	tx.commit().await?;
+	Ok(Redirect::to("/servers").into_response())
+}
 async fn confirm_credential(
 	State(state): State<WebState>,
 	headers: HeaderMap,
@@ -1692,17 +1789,32 @@ async fn installation(
 ) -> Result<Response, PanelError> {
 	let user = require(&state, &headers, None, Permission::Write).await?;
 	let mut tx = state.store.begin(user.tenant).await?;
-	let name: String = query_scalar("SELECT name FROM servers WHERE tenant_id=$1 AND id=$2")
+	let row = query("SELECT name,agent_credential FROM servers WHERE tenant_id=$1 AND id=$2")
 		.bind(user.tenant)
 		.bind(id)
 		.fetch_optional(&mut *tx)
 		.await?
 		.ok_or(PanelError(StatusCode::NOT_FOUND, "Sunucu bulunamadı."))?;
+	let name: String = row.get("name");
+	let settings = row
+		.get::<Option<Vec<u8>>, _>("agent_credential")
+		.map(|bytes| -> anyhow::Result<_> {
+			let credential = String::from_utf8(
+				state
+					.store
+					.vault
+					.open(&bytes, &format!("{}:{id}:agent", user.tenant))?,
+			)?;
+			Ok(crate::install::settings(&state.origin, &credential))
+		})
+		.transpose()?;
+	let commands = settings.as_ref().map(crate::install::commands);
 	query("UPDATE install_jobs SET status='Failed',finished_at=now(),log='Yürütücü tamamlanamadı veya yeniden başlatıldı. Hedefi kontrol edip yeniden deneyin.' WHERE tenant_id=$1 AND server_id=$2 AND ((status='Queued' AND created_at<now()-interval '15 minutes') OR (status='Running' AND started_at<now()-interval '15 minutes'))").bind(user.tenant).bind(id).execute(&mut *tx).await?;
 	let jobs=query("SELECT id,status,log,created_at FROM install_jobs WHERE tenant_id=$1 AND server_id=$2 ORDER BY created_at DESC LIMIT 25").bind(user.tenant).bind(id).fetch_all(&mut *tx).await?.into_iter().map(|r|views::InstallJob{id:r.get("id"),status:r.get("status"),log:r.get("log"),time:r.get::<DateTime<Utc>,_>("created_at").to_rfc3339()}).collect();
 	tx.commit().await?;
 	Ok(if user.json {
-		axum::Json(json!({"id":id,"name":name,"jobs":jobs})).into_response()
+		axum::Json(json!({"id":id,"name":name,"jobs":jobs,"settings":settings,"commands":commands}))
+			.into_response()
 	} else {
 		views::ssh_installation(&user, id, &name, jobs).into_response()
 	})
@@ -2678,6 +2790,8 @@ json_write!(
 	upload_farm_certificate
 );
 json_write!(api_edit_server, Uuid, EditServerForm, edit_server);
+json_write!(api_remove_server, Uuid, RemoveServerForm, remove_server);
+json_read!(api_get_server_removal, Uuid, server_removal);
 json_write!(
 	api_configuration,
 	Uuid,
@@ -2881,6 +2995,10 @@ fn management_api() -> Router<WebState> {
 		.route("/usage.csv", get(export_csv))
 		.route("/servers", get(api_servers).post(api_add_server))
 		.route("/servers/{id}", post(api_edit_server))
+		.route(
+			"/servers/{id}/remove",
+			get(api_get_server_removal).post(api_remove_server),
+		)
 		.route(
 			"/servers/{id}/configuration",
 			get(api_get_configuration).post(api_configuration),

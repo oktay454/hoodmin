@@ -130,6 +130,7 @@ pub async fn run(settings: &Settings, action: Action, peer_helper: bool) -> Resu
 					),
 					("farms", "certificates", "certificates", false),
 					("external_publications", "specification", "publisher", false),
+					("acme_orders", "native_state", "acme", false),
 				] {
 					let sql = format!(
 						"SELECT id,{} AS context_id,{column} AS value FROM {table} WHERE tenant_id=$1 AND {column} IS NOT NULL ORDER BY id FOR UPDATE",

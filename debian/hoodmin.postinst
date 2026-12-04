@@ -15,7 +15,7 @@ StartService()
 	fi
 	# deb-systemd-invoke intentionally skips static/disabled units. This helper
 	# is static, and a previously running panel may have been disabled by admin.
-	systemctl start "$1"
+	systemctl --no-block start "$1"
 }
 if [ "$1" = configure ]
 then
@@ -28,32 +28,49 @@ then
 	then
 		if [ -n "$2" ]
 		then
-			printf '%s\n' 'Master key missing during upgrade; restore it from backup before continuing.' >&2
-			exit 1
+			printf '%s\n' 'Hoodmin: existing master key is missing; preparation will retry after it is restored.' >&2
+		else
+			umask 077
+			head -c 32 /dev/urandom >/var/lib/hoodmin/master.key
+			chown hoodmin:hoodmin /var/lib/hoodmin/master.key
 		fi
-		umask 077
-		head -c 32 /dev/urandom >/var/lib/hoodmin/master.key
-		chown hoodmin:hoodmin /var/lib/hoodmin/master.key
 	fi
-	chown root:hoodmin /etc/hoodmin/hoodmin.json
-	chmod 0640 /etc/hoodmin/hoodmin.json
-	chown root:root /etc/hoodmin/upgrade.json
-	chmod 0600 /etc/hoodmin/upgrade.json
+	if [ -f /etc/hoodmin/hoodmin.json ]
+	then
+		chown root:hoodmin /etc/hoodmin/hoodmin.json
+		chmod 0640 /etc/hoodmin/hoodmin.json
+	fi
+	if [ -f /etc/hoodmin/upgrade.json ]
+	then
+		chown root:root /etc/hoodmin/upgrade.json
+		chmod 0600 /etc/hoodmin/upgrade.json
+	fi
 	install -d -o root -g hoodmin -m 0750 /var/lib/hoodmin-upgrade
-	hoodmin-cli upgrade --request --from-version "${2:-}"
+	if ! hoodmin-cli upgrade --request --from-version "${2:-}"
+	then
+		printf '%s\n' 'Hoodmin: preparation will retry through hoodmin-upgrade.service; check its journal.' >&2
+	fi
 fi
 #DEBHELPER#
 
 if [ "$1" = configure ] && [ -d /run/systemd/system ]
 then
-	systemctl --system daemon-reload
-	StartService hoodmin-upgrade.service
-	UPGRADE_STATUS=0
-	hoodmin-cli upgrade --wait 20 || UPGRADE_STATUS="$?"
+	if ! systemctl --system daemon-reload
+	then
+		printf '%s\n' 'Hoodmin: systemd reload could not complete; service preparation is deferred.' >&2
+	fi
+	if ! StartService hoodmin-upgrade.service
+	then
+		printf '%s\n' 'Hoodmin: preparation service could not start; check hoodmin-upgrade.service.' >&2
+	fi
 	if [ -f /var/lib/hoodmin-upgrade/resume-service ]
 	then
-		StartService hoodmin.service
-		rm -f /var/lib/hoodmin-upgrade/resume-service
+		if StartService hoodmin.service
+		then
+			rm -f /var/lib/hoodmin-upgrade/resume-service
+		else
+			printf '%s\n' 'Hoodmin: web service startup is deferred; check hoodmin.service.' >&2
+		fi
 	fi
-	exit "${UPGRADE_STATUS}"
 fi
+exit 0

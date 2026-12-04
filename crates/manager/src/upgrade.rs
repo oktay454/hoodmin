@@ -119,6 +119,14 @@ fn state(s: &Settings, phase: &str) -> State {
 		},
 	}
 }
+fn requested_source(previous: Option<&State>, requested: String) -> String {
+	previous
+		.filter(|state| {
+			state.target == VERSION && state.catalog == schema::digest() && state.phase != "ready"
+		})
+		.and_then(|state| state.from_version.clone())
+		.unwrap_or(requested)
+}
 fn read_state() -> Result<State> {
 	Ok(serde_json::from_slice(&fs::read(STATE)?)?)
 }
@@ -140,7 +148,7 @@ pub fn problem(s: &Settings) -> Option<&'static str> {
 			Some("Yükseltme için yönetici yapılandırması bekleniyor.")
 		}
 		Ok(st) if st.phase == "failed" => {
-			Some("Yükseltme tamamlanamadı. Lütfen yöneticiye başvurun.")
+			Some("Hazırlık tamamlanamadı. Arka planda yeniden deneniyor.")
 		}
 		_ => Some("Yükseltme tamamlanıyor. Lütfen bekleyin."),
 	}
@@ -691,6 +699,7 @@ pub async fn run(path: &Path, options: Options) -> Result<()> {
 		return Ok(());
 	}
 	if options.request {
+		let previous = read_state().ok();
 		let s = settings(path)?;
 		let mut st = state(
 			&s,
@@ -700,8 +709,8 @@ pub async fn run(path: &Path, options: Options) -> Result<()> {
 				"pending"
 			},
 		);
-		if options.from_version.is_some() {
-			st.from_version = options.from_version;
+		if let Some(version) = options.from_version {
+			st.from_version = Some(requested_source(previous.as_ref(), version));
 		}
 		write_state(&st)?;
 		return Ok(());
@@ -765,6 +774,33 @@ pub async fn run(path: &Path, options: Options) -> Result<()> {
 mod tests {
 	use super::*;
 
+	#[test]
+	fn repeated_package_configuration_preserves_an_unfinished_upgrade_source() {
+		let mut previous = State {
+			target: VERSION.into(),
+			from_version: Some("0.5.4-1".into()),
+			catalog: schema::digest(),
+			fingerprint: None,
+			phase: "failed".into(),
+			updated_at: String::new(),
+			backup: None,
+		};
+		assert_eq!(
+			requested_source(Some(&previous), "0.6.0-4".into()),
+			"0.5.4-1"
+		);
+		previous.phase = "ready".into();
+		assert_eq!(
+			requested_source(Some(&previous), "0.6.0-4".into()),
+			"0.6.0-4"
+		);
+		previous.phase = "failed".into();
+		previous.target = "previous".into();
+		assert_eq!(
+			requested_source(Some(&previous), "0.6.0-4".into()),
+			"0.6.0-4"
+		);
+	}
 	#[test]
 	fn inline_administrator_url_must_match_the_application_database() {
 		let settings = Settings {

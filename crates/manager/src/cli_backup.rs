@@ -332,7 +332,7 @@ pub(crate) fn create(
 	command
 		.arg("--format=custom")
 		.stdout(dump)
-		.stderr(Stdio::null());
+		.stderr(Stdio::piped());
 	command
 		.env_remove("PGSERVICE")
 		.env_remove("PGSERVICEFILE")
@@ -386,14 +386,41 @@ pub(crate) fn create(
 			}
 		}
 	}
-	let success = command
-		.status()
-		.context("pg_dump bulunamadı; Debian postgresql-client paketini ayrıca kurun.")?
-		.success();
-	ensure!(
-		success,
-		"Veritabanı yedeği alınamadı; yönetici yetkisi, TLS ve pg_dump sürümünü denetleyin. Eksik yedek .partial olarak kaldı."
-	);
+	let mut process = command.spawn().context(
+		"pg_dump başlatılamadı; postgresql-client paketini ve çalıştırma yetkisini denetleyin.",
+	)?;
+	// Drain stderr while pg_dump runs; keeping only a bounded prefix avoids both
+	// an unbounded allocation and a full-pipe deadlock. stdout goes to the dump.
+	let diagnostic = process
+		.stderr
+		.take()
+		.context("pg_dump hata akışı açılamadı.")
+		.and_then(|mut stderr| read_dump_diagnostic(&mut stderr));
+	let status = process.wait()?;
+	let (bytes, truncated) = diagnostic?;
+	let detail = dump_diagnostic(&bytes, truncated, &dsn, settings.database_url.as_deref());
+	if !detail.is_empty() {
+		let mut file = private_file(&path.join("pg_dump.log"))?;
+		file.write_all(detail.as_bytes())?;
+		file.sync_all()?;
+	}
+	if !status.success() {
+		// Keep child JSON small enough for the coordinator's stdout pipe.
+		let summary = detail
+			.chars()
+			.map(|c| if c.is_control() { ' ' } else { c })
+			.take(1000)
+			.collect::<String>();
+		let summary = if summary.is_empty() {
+			"pg_dump hata ayrıntısı vermedi."
+		} else {
+			&summary
+		};
+		anyhow::bail!(
+			"Veritabanı yedeği alınamadı ({status}). {summary} Eksik yedek .partial olarak kaldı. Tanılama dizini: {}",
+			path.display()
+		);
+	}
 	fs::rename(partial, path.join("database.dump"))?;
 	fs::copy(&settings.master_key_file, path.join("master.key"))?;
 	fs::copy(config, path.join("hoodmin.json"))?;
@@ -437,6 +464,46 @@ pub(crate) fn create(
 	Ok(path)
 }
 
+const DUMP_DIAGNOSTIC_LIMIT: usize = 16 * 1024;
+fn read_dump_diagnostic(reader: &mut impl Read) -> Result<(Vec<u8>, bool)> {
+	let mut prefix = Vec::new();
+	let mut buffer = [0u8; 4096];
+	let mut truncated = false;
+	loop {
+		let size = reader.read(&mut buffer)?;
+		if size == 0 {
+			break;
+		}
+		let keep = size.min(DUMP_DIAGNOSTIC_LIMIT.saturating_sub(prefix.len()));
+		prefix.extend_from_slice(&buffer[..keep]);
+		truncated |= keep != size;
+	}
+	Ok((prefix, truncated))
+}
+fn dump_diagnostic(bytes: &[u8], truncated: bool, admin: &str, app: Option<&str>) -> String {
+	// If truncated, do not retain a possibly partial password on the last line.
+	let bytes = if truncated {
+		&bytes[..bytes
+			.iter()
+			.rposition(|byte| *byte == b'\n')
+			.map_or(0, |index| index + 1)]
+	} else {
+		bytes
+	};
+	let error = anyhow::anyhow!(String::from_utf8_lossy(bytes).into_owned());
+	let clean = crate::config::redact(&error, Some(admin));
+	let clean = crate::config::redact(&anyhow::anyhow!(clean), app);
+	let mut clean = clean
+		.chars()
+		.filter(|c| !c.is_control() || matches!(c, '\n' | '\t'))
+		.take(DUMP_DIAGNOSTIC_LIMIT)
+		.collect::<String>();
+	if truncated {
+		clean.push_str("\n[pg_dump hata çıktısı kısaltıldı.]\n");
+	}
+	clean
+}
+
 fn automatic(settings: &Settings, directory: &Path) -> Result<()> {
 	if settings.backup.enabled
 		&& fs::canonicalize(directory)? == fs::canonicalize(&settings.backup.directory)?
@@ -466,4 +533,40 @@ fn sync_tree(path: &Path) -> Result<()> {
 	}
 	fs::File::open(path)?.sync_all()?;
 	Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+	#[test]
+	fn dump_diagnostics_redact_both_credentials_and_preserve_the_error() {
+		let admin = "postgresql://postgres:yonetici%2Fparola@db.example/hoodmin";
+		let app = "postgresql://hoodmin:uygulama%40parola@db.example/hoodmin";
+		let text =
+			format!("server version mismatch\n{admin} yonetici/parola {app} uygulama@parola\n");
+		let clean = dump_diagnostic(text.as_bytes(), false, admin, Some(app));
+		assert!(clean.contains("server version mismatch"));
+		for secret in [
+			admin,
+			app,
+			"yonetici/parola",
+			"yonetici%2Fparola",
+			"uygulama@parola",
+			"uygulama%40parola",
+		] {
+			assert!(!clean.contains(secret));
+		}
+	}
+	#[test]
+	fn dump_diagnostics_drain_large_output_with_bounded_storage() {
+		let bytes = vec![b'x'; DUMP_DIAGNOSTIC_LIMIT * 8];
+		let mut input = std::io::Cursor::new(&bytes);
+		let (prefix, truncated) = read_dump_diagnostic(&mut input).unwrap();
+		assert_eq!(input.position(), bytes.len() as u64);
+		assert_eq!(prefix.len(), DUMP_DIAGNOSTIC_LIMIT);
+		assert!(truncated);
+		assert!(
+			!dump_diagnostic(&prefix, truncated, "postgresql://a:b@db/test", None).contains('x')
+		);
+	}
 }

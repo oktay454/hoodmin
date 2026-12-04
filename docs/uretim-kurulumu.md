@@ -12,12 +12,12 @@ Uzak PostgreSQL için panelden veritabanı adresine TCP erişimi gerekir. Verita
 
 ```bash
 apt update
-apt install ./hoodmin_0.5.2-1~deb13u1_amd64.deb
+apt install ./hoodmin_0.6.0-5~deb13u1_amd64.deb
 ```
 
 Paket `hoodmin` sistem hesabını, ana anahtar dosyasını ve boş `/etc/hoodmin/hoodmin.json` yapılandırmasını hazırlar. Hizmet kendiliğinden etkinleşmez. Elle başlattığınızda henüz yapılandırılmamış olsa bile HTTP hizmeti ayakta kalır; basit bir kullanılabilirlik mesajı gösterir.
 
-Nginx ve Certbot isteğe bağlı paketlerdir (`Suggests`); normal APT kurulumunda otomatik kurulmaz. Nginx'i yalnız kullanılacağı makineye kurun. VPN AutoSign kullanılacaksa Certbot Hoodmin makinesinde gerekir; panelin HTTPS sertifikası ayrı ters vekilde yönetiliyorsa o işlem için gereken araçları ters vekil makinesine kurun. PostgreSQL, PostgreSQL istemci araçları ve age de zorunlu paket bağımlılığı değildir. `pg_dump` ile elle veya otomatik yükseltme öncesi yedek için uygun sürümde `postgresql-client`, şifreli dışa aktarım için `age` ayrıca gerekir.
+Nginx isteğe bağlı pakettir (`Suggests`); normal APT kurulumunda otomatik kurulmaz. Nginx'i yalnız kullanılacağı makineye kurun. VPN AutoSign Hoodmin’de yerleşiktir ve Certbot gerektirmez. Panelin HTTPS sertifikası ayrı ters vekilde yönetiliyorsa o işlem için gereken araçları ters vekil makinesine kurun. PostgreSQL sunucusu yerel veya uzak olabilir; sunucu paketi zorunlu bağımlılık değildir. Zorunlu yükseltme öncesi yedek için gereken `pg_dump`, `postgresql-client` bağımlılığıyla otomatik kurulur. İstemci sürümü uzak sunucunun ana sürümünden eski olmamalıdır; farklı bir PostgreSQL ana sürümü kullanıyorsanız uygun istemciyi seçin. Şifreli dışa aktarım için `age` isteğe bağlıdır.
 
 ## 3. Bağlantı, veritabanı ve ilk hesap
 

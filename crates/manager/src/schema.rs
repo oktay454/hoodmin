@@ -62,6 +62,10 @@ pub const FILES: &[(&str, &str)] = &[
 		"0014_upgrade.sql",
 		include_str!("../../../migrations/0014_upgrade.sql"),
 	),
+	(
+		"0015_native_acme.sql",
+		include_str!("../../../migrations/0015_native_acme.sql"),
+	),
 ];
 pub fn hashes() -> BTreeMap<String, String> {
 	FILES
@@ -124,15 +128,15 @@ mod tests {
 		let full = hashes();
 		assert!(pending(&full).unwrap().is_empty());
 		let mut old = full.clone();
-		old.remove("0014_upgrade.sql");
-		assert_eq!(pending(&old).unwrap(), ["0014_upgrade.sql"]);
-		old.insert("0014_upgrade.sql".into(), "wrong".into());
+		old.remove("0015_native_acme.sql");
+		assert_eq!(pending(&old).unwrap(), ["0015_native_acme.sql"]);
+		old.insert("0015_native_acme.sql".into(), "wrong".into());
 		assert!(pending(&old).is_err());
 		let mut gap = full.clone();
 		gap.remove("0002_panel.sql");
 		assert!(pending(&gap).is_err());
 		let mut newer = full;
-		newer.insert("0015_future.sql".into(), "future".into());
+		newer.insert("0016_future.sql".into(), "future".into());
 		assert!(pending(&newer).is_err());
 	}
 }

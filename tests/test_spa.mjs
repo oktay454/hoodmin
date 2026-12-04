@@ -66,7 +66,7 @@ await c('Page.navigate',{url:'http://127.0.0.1:33480/access-keys'});await wait('
 await evaluate(`Array.from(document.querySelectorAll('main button')).find(b=>b.textContent==='Anahtar oluştur').click()`);await wait('!!document.querySelector("dialog input[name=name]")');
 await evaluate(`document.querySelector('dialog input[name=name]').value='Browser key ${runTag}';document.querySelector('dialog form').requestSubmit()`);await wait('document.querySelectorAll("dialog").length===2');await evaluate('Array.from(document.querySelectorAll("dialog")).at(-1).querySelector(".primary").click()');
 await wait('!!document.querySelector("dialog textarea[readonly]")');
-check(await evaluate('document.querySelector("dialog textarea[readonly]").value.includes("vh://")'),'Generated access-key secret remains visible after the parent form closes');
+check(await evaluate(`document.querySelector('dialog textarea[aria-label="Erişim anahtarı"]').value.includes("vh://")`),'Generated access-key secret remains visible after the parent form closes');
 await evaluate('document.querySelectorAll("dialog").forEach(d=>d.close())');
 await c('Page.navigate',{url:'http://127.0.0.1:33480/servers'});await wait('!!document.querySelector("tbody a[href*=configuration]")');
 const href=await evaluate('document.querySelector("tbody a[href*=configuration]").getAttribute("href")');
@@ -89,21 +89,21 @@ await c('Emulation.setDeviceMetricsOverride',{width:1440,height:1000,deviceScale
 await writeFile('work/browser-qa/panel.png',Buffer.from((await c('Page.captureScreenshot',{format:'png'})).data,'base64'));
 await c('Network.enable');await c('Network.emulateNetworkConditions',{offline:true,latency:0,downloadThroughput:-1,uploadThroughput:-1});
 await evaluate(`Array.from(document.querySelectorAll('main button')).find(b=>b.textContent==='Yenile').click()`);
-await wait('document.querySelector("main").innerText.includes("Hizmet geçici olarak")');
+await wait('!!document.querySelector(".spa-preparation")');
 await new Promise(r=>setTimeout(r,11000));
-check(await evaluate('document.querySelectorAll("main .spa-card").length===1'),'Repeated outage retries keep a single simple error card');
+check(await evaluate('document.querySelectorAll("main .spa-card").length===1'),'Repeated outage retries keep one branded preparation card');
 await c('Network.emulateNetworkConditions',{offline:false,latency:0,downloadThroughput:-1,uploadThroughput:-1});
-await evaluate(`Array.from(document.querySelectorAll('main button')).find(b=>b.textContent==='Yeniden dene').click()`);await wait('!!document.querySelector(".stats-grid")');
+await evaluate(`Array.from(document.querySelectorAll('main button')).find(b=>b.textContent==='Şimdi kontrol et').click()`);await wait('!!document.querySelector(".stats-grid")');
 check(errors.length===0,'No uncaught browser exceptions: '+errors.join('\n'));
 for(const status of [502,504]) {
 	unavailable=status;intercepted=0;
 	await c('Fetch.enable',{patterns:[{urlPattern:'*/api/manage/*',requestStage:'Request'}]});
 	await evaluate(`Array.from(document.querySelectorAll('main button')).find(b=>b.textContent==='Yenile').click()`);
-	await wait('document.querySelector("main").innerText.includes("Hizmet geçici olarak")');
+	await wait('!!document.querySelector(".spa-preparation")');
 	await new Promise(r=>setTimeout(r,11000));
 	check(intercepted>=2 && await evaluate('document.querySelectorAll("main .spa-card").length===1'),'Nginx '+status+' uses generic error and automatic retry');
 	await c('Fetch.disable');unavailable=0;
-	await evaluate(`Array.from(document.querySelectorAll('main button')).find(b=>b.textContent==='Yeniden dene').click()`);await wait('!!document.querySelector(".stats-grid")');
+	await evaluate(`Array.from(document.querySelectorAll('main button')).find(b=>b.textContent==='Şimdi kontrol et').click()`);await wait('!!document.querySelector(".stats-grid")');
 }
 await c('Page.navigate',{url:'http://127.0.0.1:33480/servers/'});await wait('!!document.querySelector("tbody")');
 check(await evaluate('location.pathname==="/servers"'),'Trailing slash normalizes without panel redirect');

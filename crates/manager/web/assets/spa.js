@@ -20,7 +20,8 @@ const link = (label, path, cls = '') => n('a', {href:path, class:cls}, t(label))
 const pretty = value => JSON.stringify(value, null, '\t');
 const box = (title, ...content) => n('section', {class:'card spa-card'}, n('h2', {}, t(title)), content);
 const actions = (...items) => n('div', {class:'spa-actions'}, items);
-function help(text) { const button=b('?', () => modal(t('Yardım'), n('p', {}, t(text))), 'help-trigger');button.setAttribute('aria-label',t('Yardım'));return button; }
+function help(text, label = 'Yardım') { const button=b('?', () => modal(t(label), n('p', {}, t(text))), 'help-trigger');button.setAttribute('aria-label',t(label));return button; }
+function boxWithHelp(title, text, ...content) {const card=box(title,...content),heading=card.querySelector('h2');heading.classList.add('spa-title-help');heading.append(help(text,title==='AutoSign'?'AutoSign nasıl çalışır?':'Yardım'));return card;}
 function notice(text, error = false) {
 	const node = n('div', {class:`notice ${error ? 'error' : ''}`, role:error ? 'alert' : 'status'}, t(text));
 	(main || root).prepend(node); return node;
@@ -48,9 +49,69 @@ function confirm(message) {
 		dialog.addEventListener('close', () => resolve(answered), {once:true});
 	});
 }
-function secret(value) {
-	const area = n('textarea', {readonly:true, rows:14, dir:'ltr', spellcheck:false}); area.value = typeof value === 'string' ? value : pretty(value);
-	modal(t('Gizli bilgi'), n('div', {}, n('p', {}, t('Bu bilgiyi güvenli saklayın; yalnız yetkili kişilerle paylaşın.')), area, b('Kopyala', () => navigator.clipboard.writeText(area.value))));
+function secret(value, title = 'Erişim belirteci', metadata = []) {
+	modal(t(title), n('div', {class:'spa-secret-result'},
+		n('p', {class:'muted'}, t('Bu bilgiyi güvenli saklayın; yalnız yetkili kişilerle paylaşın.')),
+		metadata.length > 0 && detailsView(Object.fromEntries(metadata)),
+		typeof value === 'string' ? copyField(title,value,3) : detailsView(value)));
+}
+function detailsView(value, depth = 0) {
+	if (value === null || value === undefined || value === '') return n('span',{class:'muted'},'—');
+	if (typeof value === 'boolean') return n('span',{class:'badge'},t(value ? 'Evet' : 'Hayır'));
+	if (typeof value === 'number') return new Intl.NumberFormat(lang,{maximumFractionDigits:3}).format(value);
+	if (typeof value !== 'object') return n('bdi',{},String(value));
+	if (depth > 6) return n('span',{class:'muted'},t('Ayrıntılar'));
+	if (Array.isArray(value)) return value.length ? n('ul',{class:'spa-value-list'},value.map(item => n('li',{},detailsView(item,depth+1)))) : n('span',{class:'muted'},'—');
+	const labels={configCode:'Yapılandırma kimliği',configError:'Yapılandırma hatası',sessionCount:'Oturum sayısı',tcpConnectionCount:'TCP bağlantıları',udpConnectionCount:'UDP bağlantıları',availableMemory:'Kullanılabilir bellek',usedMemory:'Kullanılan bellek',totalMemory:'Toplam bellek',cpuUsage:'CPU kullanımı',tunnelSpeed:'Tünel hızı',sent:'Gönderilen',received:'Alınan',id:'Kimlik',name:'Ad',totalSwapMemory:'Toplam takas belleği',availableSwapMemory:'Kullanılabilir takas belleği',tcpCongestionControl:'TCP tıkanıklık denetimi',threadCount:'İş parçacığı sayısı',endPointStatuses:'Dinleme uçlarının durumu',sessionUsages:'Oturum kullanımları'};
+	return n('dl',{class:'spa-details'},Object.entries(value).flatMap(([key,item]) => {
+		let output=detailsView(item,depth+1);
+		if (key==='cpuUsage' && typeof item==='number') output=new Intl.NumberFormat(lang,{style:'percent',maximumFractionDigits:1}).format(item/100);
+		if (['availableMemory','usedMemory','totalMemory','availableSwapMemory','totalSwapMemory'].includes(key) && typeof item==='number') output=new Intl.NumberFormat(lang,{maximumFractionDigits:1}).format(item/1048576)+' MiB';
+		return [n('dt',{},t(labels[key] || key.replace(/([a-z])([A-Z])/g,'$1 $2'))),n('dd',{},output)];
+	}));
+}
+function keyResults(keys) {
+	modal(t('Erişim anahtarları'),n('div',{class:'spa-key-results'},
+		n('p',{class:'muted'},t('Bu bilgiyi güvenli saklayın; yalnız yetkili kişilerle paylaşın.')),
+		n('div',{class:'spa-key-summary'},n('span',{class:'badge'},keys.length),n('strong',{},t('Anahtar oluşturuldu')),
+			b('Tüm anahtarları kopyala',() => navigator.clipboard.writeText(keys.map(key => key.key).join('\n')))),
+		keys.map(key => n('section',{class:'spa-key-card'},n('h3',{},n('bdi',{},key.name)),
+			copyField('Kimlik',key.id,1),copyField('Erişim anahtarı',key.key,3)))));
+}
+function navLink(label,path,cls='') {
+	const selected=location.pathname===path;
+	const anchor=link(label,path,`${cls}${selected ? ' active' : ''}`);
+	if (selected) anchor.setAttribute('aria-current','page');
+	return anchor;
+}
+function copyField(label, value, rows = 5) {
+	const area = n('textarea', {readonly:true, rows, dir:'ltr', spellcheck:false, class:'secret-output', 'aria-label':t(label)});
+	area.value = value;
+	return n('div', {class:'spa-copy-field'}, n('label', {}, n('strong', {}, t(label)), area), b('Kopyala', () => navigator.clipboard.writeText(area.value)));
+}
+function installationInstructions(data) {
+	if (!data.settings?.HttpAccessManager || !data.commands?.[0]) return box('Linux: elle komut çalıştır', n('p', {}, t('Kurulum komutunu görmek için bağlantı kimliğini yenileyin.')));
+	return n('div', {class:'spa-installation'},
+		box('Linux: elle komut çalıştır', n('p', {}, t('Bu komutu VPN sunucusunda çalıştırın. Resmî hazır VpnHood sunucusunu kurar ve Hoodmin bağlantısını yapılandırır.')),
+			n('p', {class:'muted'}, t('Komutu Bash kabuğunda root olarak çalıştırın.')),
+			copyField('Kurulum komutu', data.commands[0]), n('p', {class:'muted'}, t('Bu bilgiyi güvenli saklayın; yalnız yetkili kişilerle paylaşın.'))),
+		n('details', {class:'card spa-card'}, n('summary', {}, t('Mevcut kurulum için appsettings.json')), copyField('Bağlantı ayarları', pretty(data.settings), 12)));
+}
+function installationDialog(data) { modal(t('Kurulum / yeniden kurulum'), installationInstructions(data)); }
+function dateTime(value) {
+	if (!value) return '—';
+	const date = new Date(value);
+	if (Number.isNaN(date.getTime())) return '—';
+	const pad = number => String(number).padStart(2, '0');
+	return n('time', {datetime:value, title:value, dir:'ltr'}, `${date.getFullYear()}/${pad(date.getMonth()+1)}/${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`);
+}
+function removeServer(server) {
+	let dialog;
+	dialog = modal(t('Sunucuyu sil'), form('Sunucuyu sil', [n('strong', {}, server.name),
+		n('p', {}, t('Sunucu kaydı, bu sunucuya bağlı erişim anahtarları ve oturum geçmişi kalıcı olarak silinir. VPN sunucusundaki yazılım kaldırılmaz. Bu işlem geri alınamaz.')),
+		field('Silmek için sunucu adını yazın', 'name')],
+		data => api(`/servers/${server.id}/remove`, {...data, confirmed:true}),
+		{label:'Sunucuyu sil', danger:true, done:() => {dialog.close(); return go('/servers');}}));
 }
 function field(label, name, type = 'text', value = '', options) {
 	let input;
@@ -77,7 +138,7 @@ function values(form) {
 }
 function form(title, fields, submit, options = {}) {
 	const output = n('div', {class:'spa-form-message', role:'status'});
-	const button = n('button', {type:'submit', class:'button primary'}, t(options.label || 'Kaydet'));
+	const button = n('button', {type:'submit', class:options.danger ? 'button danger' : 'button primary'}, t(options.label || 'Kaydet'));
 	const f = n('form', {class:'spa-form', onsubmit:async event => {
 		event.preventDefault(); output.replaceChildren(); button.disabled = true;
 		try {
@@ -85,9 +146,9 @@ function form(title, fields, submit, options = {}) {
 			if (options.confirm && !await confirm(options.confirm)) return;
 			const result = await submit(data);
 			for (const input of f.querySelectorAll('input[type=password]')) input.value = '';
-			if (result?.value !== undefined) secret(result.value);
-			if (result?.keys) secret(result.keys);
-			if (result?.settings?.HttpAccessManager) secret({appsettings:result.settings, Linux:result.commands?.[0], Windows:result.commands?.[1]});
+			if (result?.value !== undefined) secret(result.value, options.resultLabel || 'Erişim belirteci', [...(data.name ? [['Ad',data.name]] : []),...(result.id ? [['Kimlik',result.id]] : [])]);
+			if (result?.keys) keyResults(result.keys);
+			if (result?.settings?.HttpAccessManager) installationDialog(result);
 			output.append(n('p', {}, t('İşlem tamamlandı.')));
 			if (options.done) await options.done(result);
 		} catch (error) { output.append(n('p', {class:'error', role:'alert'}, t(error.message))); }
@@ -140,7 +201,7 @@ function shell() {
 	main = n('main', {class:'content spa-content', id:'main'});
 	const selected=location.pathname.startsWith('/servers/') ? '/servers' : location.pathname.startsWith('/farms/') ? '/farms' : location.pathname==='/' ? '/' : location.pathname;
 	const nav = [['Genel bakış','/'],['Sunucular','/servers'],['Sunucu grupları','/farms'],['Erişim anahtarları','/access-keys'],['Erişim profilleri','/profiles'],['Sunucu profilleri','/server-profiles'],['VPN oturumları','/sessions'],['Raporlar','/reports'],['Denetim kaydı','/audit'],...(admin() ? [['Kullanıcılar','/users'],['Botlar','/bots'],['Bildirimler','/notifications'],['Entegrasyonlar','/integrations']] : [])];
-	root.replaceChildren(n('div', {class:'app-shell'}, link('İçeriğe geç','#main','skip-link'), n('aside', {class:'sidebar'}, n('div', {class:'brand'}, n('span',{class:'brand-mark'},'HM'), n('strong', {},'Hoodmin'), n('small', {},t('VPN yönetimi'))), b('Menü',() => {const sidebar=document.querySelector('.sidebar');const open=sidebar.classList.toggle('spa-nav-open');sidebar.querySelector('.menu-toggle').setAttribute('aria-expanded',String(open));},'menu-toggle'), n('div', {class:'workspace'}, n('strong',{},user.tenant_name), n('small',{},t('Çalışma alanı'))), n('nav', {},nav.map(([label,path]) => {const a=link(label,path,selected === path ? 'active' : '');a.prepend(icon(path==='/access-keys' ? 'tokens' : path.split('/').at(-1)));return a;}))), n('div', {class:'main-shell'}, n('header', {class:'topbar'}, n('strong', {}, 'Hoodmin · VPN'), n('div', {class:'profile'}, controls(), n('a',{href:'/account',class:'account-link'},icon('account'),n('span',{},n('strong',{},t('Hesabım')),n('bdi',{dir:'ltr'},user.email))), n('span', {class:'badge'},roleLabel(user.role)), b('Çıkış', async () => {await api('/logout',{});user = undefined;go('/signin');}))), main)));
+	root.replaceChildren(n('div', {class:'app-shell'}, link('İçeriğe geç','#main','skip-link'), n('aside', {class:'sidebar'}, n('div', {class:'brand'}, n('span',{class:'brand-mark'},'HM'), n('strong', {},'Hoodmin'), n('small', {},t('VPN yönetimi'))), b('Menü',() => {const sidebar=document.querySelector('.sidebar');const open=sidebar.classList.toggle('spa-nav-open');sidebar.querySelector('.menu-toggle').setAttribute('aria-expanded',String(open));},'menu-toggle'), n('div', {class:'workspace'}, n('strong',{},user.tenant_name), n('small',{},t('Çalışma alanı'))), n('nav', {},nav.map(([label,path]) => {const a=link(label,path,selected === path ? 'active' : '');if(selected === path)a.setAttribute('aria-current','page');a.prepend(icon(path==='/access-keys' ? 'tokens' : path.split('/').at(-1)));return a;}))), n('div', {class:'main-shell'}, n('header', {class:'topbar'}, n('strong', {}, 'Hoodmin · VPN'), n('div', {class:'profile'}, controls(), n('a',{href:'/account',class:'account-link'+(selected==='/account'?' active':''),'aria-current':selected==='/account'?'page':null},icon('account'),n('span',{},n('strong',{},t('Hesabım')),n('bdi',{dir:'ltr'},user.email))), n('span', {class:'badge'},roleLabel(user.role)), b('Çıkış', async () => {await api('/logout',{});user = undefined;go('/signin');}))), main)));
 }
 function go(path) { document.querySelectorAll('dialog').forEach(d => d.close()); history.pushState({},'',path);window.scrollTo(0,0); return render(); }
 document.addEventListener('input',event => {if(main?.contains(event.target))main.dataset.dirty='true';});
@@ -165,18 +226,20 @@ async function servers() {
 	const params = new URLSearchParams(location.search), data = await api('/views/servers?' + params);
 	const search = n('input',{type:'search',placeholder:t('Sunucu ara'),value:params.get('q') || '',maxlength:120,'aria-label':t('Sunucu ara')});
 	const toolbar = actions(n('form',{onsubmit:event => {event.preventDefault();go('/servers?q=' + encodeURIComponent(search.value));}},search,n('button',{type:'submit',class:'button'},t('Ara'))));
-	if (write()) toolbar.append(b('Sunucu ekle', () => editDialog('Sunucu ekle',[field('Sunucu adı','name'),field('VPN adresi (DNS veya IP)','host'),field('TCP portu','port','number',443),field('Sunucu grubu','farm','select','',[['','Grupsuz'],...data.farms.map(f => [f.id,f.name])])],'/servers')),help('Her sunucu yalnızca kendi çalışma alanınıza aittir.'));
-	page('Sunucular',toolbar,box('Sunucular',table(['Sunucu','Grup','Durum','CPU','Bellek','Oturum','İşlemler'],data.servers.map(s => [n('div',{},n('strong',{},s.name),n('small',{},s.host ? `${s.host}:${s.port}` : ''),n('small',{},t(s.seen))),s.group || t('Grupsuz'),n('span',{class:`badge ${s.online ? 'online' : ''}`},t(s.status)),s.cpu,s.memory,s.sessions,actions(write() && b('Düzenle', () => editDialog('Sunucuyu düzenle',[field('Sunucu adı','name','text',s.name),field('VPN adresi (DNS veya IP)','host','text',s.host),field('TCP portu','port','number',s.port),field('Sunucu grubu','farm','select',s.farm || '',[['','Grupsuz'],...data.farms.map(f => [f.id,f.name])]),field('Yeni oturumları durdur (bakım)','paused','checkbox',s.paused)],`/servers/${s.id}`,{},'Adres veya port değişikliği sunucunun sonraki bildiriminde uygulanır. Daha önce paylaşılan erişim anahtarlarındaki adres kendiliğinden güncellenmez.')),link('Yapılandırma',`/servers/${s.id}/configuration`),link('AutoSign',`/servers/${s.id}/autosign`))]))),actions(data.page > 1 && link('Önceki',`/servers?q=${encodeURIComponent(data.query)}&p=${data.page-1}`),data.more && link('Sonraki',`/servers?q=${encodeURIComponent(data.query)}&p=${data.page+1}`)));
+	if (write()) toolbar.append(b('Sunucu ekle', () => editDialog('Sunucu ekle',[field('Sunucu adı','name'),field('VPN adresi (DNS veya IP)','host'),field('TCP portu','port','number',443),field('Sunucu grubu','farm','select','',[['','Grupsuz'],...data.farms.map(f => [f.id,f.name])])],'/servers')));
+	page('Sunucular',toolbar,boxWithHelp('Sunucular','Her sunucu yalnızca kendi çalışma alanınıza aittir.',table(['Sunucu','Grup','Durum','CPU','Bellek','Oturum','İşlemler'],data.servers.map(s => [n('div',{},n('strong',{},s.name),n('small',{},s.host ? `${s.host}:${s.port}` : ''),n('small',{},t(s.seen))),s.group || t('Grupsuz'),n('span',{class:`badge ${s.online ? 'online' : ''}`},t(s.status)),s.cpu,s.memory,s.sessions,n('div',{class:'spa-actions spa-server-actions'},write() && b('Düzenle', () => editDialog('Sunucuyu düzenle',[field('Sunucu adı','name','text',s.name),field('VPN adresi (DNS veya IP)','host','text',s.host),field('TCP portu','port','number',s.port),field('Sunucu grubu','farm','select',s.farm || '',[['','Grupsuz'],...data.farms.map(f => [f.id,f.name])]),field('Yeni oturumları durdur (bakım)','paused','checkbox',s.paused)],`/servers/${s.id}`,{},'Adres veya port değişikliği sunucunun sonraki bildiriminde uygulanır. Daha önce paylaşılan erişim anahtarlarındaki adres kendiliğinden güncellenmez.')),link('Yapılandırma',`/servers/${s.id}/configuration`),write() && link('Kurulum',`/servers/${s.id}/installation`),link('AutoSign',`/servers/${s.id}/autosign`),admin() && b('Sunucuyu sil',() => removeServer(s),'danger-outline'))]))),actions(data.page > 1 && link('Önceki',`/servers?q=${encodeURIComponent(data.query)}&p=${data.page-1}`),data.more && link('Sonraki',`/servers?q=${encodeURIComponent(data.query)}&p=${data.page+1}`)));
 }
-function serverNav(id) { return actions(...[['Yapılandırma','configuration'],['Yönlendirme','routing'],['Sertifikalar','certificates'],['AutoSign','autosign'],['Kurulum','installation'],['Bağlantı kimliğini yenile','credential']].filter(([,part]) => write() || ['configuration','routing','autosign'].includes(part)).map(([label,part]) => link(label,`/servers/${id}/${part}`,'spa-tab'))); }
+function serverNav(id) { return n('nav',{class:'spa-tabs','aria-label':t('Sunucu sekmeleri')},[['Yapılandırma','configuration'],['Yönlendirme','routing'],['Sertifikalar','certificates'],['AutoSign','autosign'],['Kurulum','installation'],['Bağlantı kimliğini yenile','credential']].filter(([,part]) => write() || ['configuration','routing','autosign'].includes(part)).map(([label,part]) => navLink(label,`/servers/${id}/${part}`,'spa-tab'))); }
 async function serverDetail(id, kind) {
 	const path = `/servers/${id}/${kind}`, data = await api(path);
 	if(kind === 'configuration') await schema();
-	page(data.name || 'Sunucu',serverNav(id));
+	page(data.name || 'Sunucu',n('div',{class:'spa-server-toolbar'},serverNav(id),admin() && b('Sunucuyu sil', async () => {
+		removeServer(await api(`/servers/${id}/remove`));
+	}, 'danger-outline')));
 	if (kind === 'configuration') {
 		const applied=data.status?.configCode===data.base_code&&!data.status?.configError;
 		main.append(box('Uygulama durumu',n('span',{class:'badge '+(applied ? 'online' : '')},t(applied ? 'Uygulandı' : data.status?.configError ? 'Yapılandırma hatası' : 'Sunucunun uygulaması bekleniyor')),n('p',{},t('Kaydedilen sürüm')+': ',n('code',{},data.base_code))));
-		main.append(form('Yapılandırma',[help('Bu ayarlar sunucunun sonraki bildiriminde uygulanır. Yanlış ağ ayarları VPN erişimini kesebilir.'),configEditor(data.settings)],flat => api(path,{base_code:data.base_code,settings:objectValues(flat),confirmed:true}),{readonly:!write(),confirm:'Sunucu yapılandırmasını değiştirmeyi onaylayın.',done:render}),box('Sunucu durumu',n('pre',{},pretty(data.status))),form('Şifreli sunucu adresi yayımla',[],() => api(`/servers/${id}/publish`,{}),{readonly:!write(),confirm:'Şifreli sunucu adresi yayımlansın mı?',done:render}));
+		main.append(form('Yapılandırma',[help('Bu ayarlar sunucunun sonraki bildiriminde uygulanır. Yanlış ağ ayarları VPN erişimini kesebilir.'),configEditor(data.settings)],flat => api(path,{base_code:data.base_code,settings:objectValues(flat),confirmed:true}),{readonly:!write(),confirm:'Sunucu yapılandırmasını değiştirmeyi onaylayın.',done:render}),box('Sunucu durumu',data.status ? detailsView(data.status) : n('p',{class:'muted'},t('Kayıt yok.'))),form('Şifreli sunucu adresi yayımla',[],() => api(`/servers/${id}/publish`,{}),{readonly:!write(),confirm:'Şifreli sunucu adresi yayımlansın mı?',done:render}));
 	} else if (kind === 'routing') {
 		main.append(form('Yönlendirme',[editor({policy:data.policy,advertisement:data.advertisement}),help('Yönlendirme, grup seçimi ve reklam koşulları VPN istemcilerinin bağlanabileceği sunucuları belirler.')],flat => api(path,{base_code:data.base_code,...objectValues(flat),confirmed:true}),{readonly:!write(),confirm:'Yönlendirme değişikliğini onaylayın.',done:render}));
 	} else if (kind === 'certificates') {
@@ -184,16 +247,17 @@ async function serverDetail(id, kind) {
 		main.append(form('HTTP-01 doğrulama',[field('Token','token'),field('Key authorization','key_authorization')],flat => api(`/servers/${id}/challenge`,{...flat,confirmed:true}),{confirm:'HTTP-01 doğrulamasını hazırlamak istiyor musunuz?'}));
 	} else if (kind === 'autosign') {
 		const o = data.order || {};
-		main.append(box('AutoSign',table(['Alan','Değer'],[['Alan adı',o.domain],['Durum',t(o.status || 'Kayıt yok.')],['Son deneme',o.last_attempt],['Son başarı',o.last_success],['Son geçerlilik',o.expires_at],['Sonraki deneme',o.next_due],['Açıklama',o.message]].map(([key,value])=>[t(key),value])),help('AutoSign sertifikayı CA üzerinden alır ve VPN sunucusuna uygular. DNS ve dış TCP 80 doğrulama yolu hazırlanmış olmalı.')));
+		main.append(boxWithHelp('AutoSign','AutoSign sertifikayı CA üzerinden alır ve VPN sunucusuna uygular. DNS ve dış TCP 80 doğrulama yolu hazırlanmış olmalı.',table(['Alan','Değer'],[['Alan adı',o.domain],['Durum',t(o.status || 'Kayıt yok.')],['Son deneme',dateTime(o.last_attempt)],['Son başarı',dateTime(o.last_success)],['Son geçerlilik',dateTime(o.expires_at)],['Sonraki deneme',dateTime(o.next_due)],['Açıklama',t(o.message || '—')]].map(([key,value])=>[t(key),value]))));
 		if (admin()) main.append(form('AutoSign ayarları',[field('Alan adı','domain','text',o.domain),field('E-posta','email','email',o.email || user.email),field('Test CA kullan','staging','checkbox',o.staging ?? true),field('Etkin','enabled','checkbox',o.enabled ?? true),field('CA hizmet koşullarını kabul ediyorum','agree_tos','checkbox',false)],flat => api(path,{...flat,version:o.version || null,confirmed:true}),{confirm:'Alan adı ve e-posta CA ile paylaşılacak. Sertifika işlemini onaylıyor musunuz?',done:render}));
 	} else if (kind === 'credential') {
-		main.append(box('Bağlantı kimliğini yenile',n('p',{},t('Kimlik yenilenince mevcut sunucu bağlantısı kesilir. Yeni bağlantı ayarını sunucuya uygulamanız gerekir.')),b('Bağlantı kimliğini yenile',async () => {if (!await confirm('Kimlik yenilenince mevcut sunucu bağlantısı kesilir. Yeni bağlantı ayarını sunucuya uygulamanız gerekir.')) return; const response = await api(path,{confirmation:data.confirmation,confirmed:true});secret(response.value || response);await render();},'danger')));
+		main.append(box('Bağlantı kimliğini yenile',n('p',{},t('Kimlik yenilenince mevcut sunucu bağlantısı kesilir. Yeni bağlantı ayarını sunucuya uygulamanız gerekir.')),b('Bağlantı kimliğini yenile',async () => {if (!await confirm('Kimlik yenilenince mevcut sunucu bağlantısı kesilir. Yeni bağlantı ayarını sunucuya uygulamanız gerekir.')) return; const response = await api(path,{confirmation:data.confirmation,confirmed:true});installationDialog(response);await render();},'danger')));
 	} else if (kind === 'installation') {
+		main.append(installationInstructions(data));
 		main.append(form('SSH ile kurulum',[field('SSH adresi','host'),field('SSH portu','port','number',22),field('SSH kullanıcısı','username','text','root'),field('SSH SHA256 parmak izi','fingerprint'),field('Parola','password','password'),field('SSH özel anahtar','private_key','textarea'),field('sudo parolası','sudo_password','password'),field('Bağlantı kimliği (varsa)','credential','password'),help('Resmî VpnHood kurucusu hedef sunucuda çalıştırılır. Parola veya SSH anahtarından birini girin. Parmak izini güvenilir bir kanaldan doğrulayın.')],flat => api(path,{...flat,confirmed:true}),{confirm:'SSH üzerinden resmî VpnHood kurulumu hedef sunucuyu değiştirecek. Onaylıyor musunuz?',done:render}),box('Kurulum işleri',table(['Tarih','Durum','Günlük'],data.jobs.map(job => [job.time,t(job.status),n('pre',{},job.log)]))));
 	}
 }
 function certificateForm(path,data) {
-	main.append(box('Sertifikalar',table(['TLS adı','Son geçerlilik','Parmak izi'],data.certificates)));
+	main.append(box('Sertifikalar',n('p', {class:'muted'}, t('Tarihler tarayıcınızın yerel saat diliminde gösterilir.')),table(['TLS adı','Son geçerlilik','Parmak izi'],data.certificates.map(([name,expires,fingerprint]) => [name,dateTime(expires),fingerprint]))));
 	if (write()) main.append(form('PFX yükle',[field('PFX (Base64)','pfx','textarea'),field('PFX parolası','password','password'),field('TLS adı','tls_name'),field('Varsayılan yap','make_default','checkbox',true)],flat => api(path,{...flat,base_code:data.base_code,confirmed:true}),{confirm:'Sertifikayı değiştirmeyi ve VPN sunucularına uygulamayı onaylayın.',done:render}));
 }
 async function listPage(endpoint){const p=new URLSearchParams(location.search).get('p') || 0;return api(endpoint+'?p='+encodeURIComponent(p));}
@@ -205,7 +269,7 @@ async function farms() {
 }
 async function farmDetail(id,kind) {
 	const path = `/farms/${id}/${kind}`, data = await api(path);
-	page('Sunucu grubu',actions(link('Sunucu grupları','/farms')));
+	page('Sunucu grubu',actions(link('Sunucu grupları','/farms')),n('nav',{class:'spa-tabs','aria-label':t('Sunucu grubu sekmeleri')},[['Sunucu profili','server-profile'],['Sertifikalar','certificates'],['Harici yayım','destinations']].map(([label,part]) => navLink(label,`/farms/${id}/${part}`,'spa-tab'))));
 	if (kind === 'certificates') return certificateForm(path,data);
 	if (kind === 'server-profile') {
 		main.append(box('Sunucu profili',n('p',{},`${t('Üye sunucu sayısı')}: ${data.members}`)));
@@ -226,7 +290,7 @@ async function tokenList() {
 	const selected = new Set();
 	page('Erişim anahtarları');
 	if (tokensWrite()) main.append(b('Anahtar oluştur',() => editDialog('Anahtar oluştur',[field('Ad','name'),field('Sunucu','server','select','',panel.servers.map(s => [s.id,s.name])),field('Erişim profili','profile','select','',[['','Özel'],...panel.profiles.map(p => [p.id,p.name])]),field('Adet','count','number',1),field('Cihaz sınırı','max_clients','number',1),field('Kota (GiB)','max_gib','number',0),field('Son kullanım','expires','datetime-local')],'/tokens')));
-	main.append(box('Erişim anahtarları',table(['Seç','Ad','Sunucu','Kullanım','Durum','İşlemler'],data.items.map(k => [n('input',{type:'checkbox','aria-label':`${t('Seç')}: ${k.name}`,onchange:event => event.target.checked ? selected.add(k.id) : selected.delete(k.id)}),n('div',{},k.name,n('small',{},k.group_name)),names.get(k.server_id) || k.server_id,`${k.sent} / ${k.received}`,t(k.revoked ? 'İptal edildi' : 'Etkin'),actions(tokensWrite() && b('Anahtarı göster',async () => secret((await api(`/tokens/${k.id}/key`)).value)),tokensWrite() && b('İndir',() => download(`/tokens/${k.id}/download`,'access-key.vhkey')),tokensWrite() && b('Düzenle',() => tokenDialog(k)),tokensWrite() && b('Politika',async () => {const defaults = (await schema()).policy;let dialog;dialog=modal(t('Erişim politikası'),form('Erişim politikası',[editor({...defaults,...k.policy})],flat => api(`/tokens/${k.id}/policy`,{policy:objectValues(flat),confirmed:true}),{confirm:'Mevcut VPN oturumlarını etkileyebilecek politika değişikliğini onaylayın.',done:() => {dialog.close();return render();}}));}),tokensWrite() && b('Erişim kodu',async () => {if (await confirm('Erişim kodu oluşturmayı onaylayın.')) secret((await api(`/tokens/${k.id}/access-code`,{confirmed:true})).value);}))]))));
+	main.append(box('Erişim anahtarları',table(['Seç','Ad','Sunucu','Kullanım','Durum','İşlemler'],data.items.map(k => [n('input',{type:'checkbox','aria-label':`${t('Seç')}: ${k.name}`,onchange:event => event.target.checked ? selected.add(k.id) : selected.delete(k.id)}),n('div',{},k.name,n('small',{},k.group_name)),names.get(k.server_id) || k.server_id,`${k.sent} / ${k.received}`,t(k.revoked ? 'İptal edildi' : 'Etkin'),actions(tokensWrite() && b('Anahtarı göster',async () => secret((await api(`/tokens/${k.id}/key`)).value,'Erişim anahtarı',[['Ad',k.name],['Kimlik',k.id]])),tokensWrite() && b('İndir',() => download(`/tokens/${k.id}/download`,'access-key.vhkey')),tokensWrite() && b('Düzenle',() => tokenDialog(k)),tokensWrite() && b('Politika',async () => {const defaults = (await schema()).policy;let dialog;dialog=modal(t('Erişim politikası'),form('Erişim politikası',[editor({...defaults,...k.policy})],flat => api(`/tokens/${k.id}/policy`,{policy:objectValues(flat),confirmed:true}),{confirm:'Mevcut VPN oturumlarını etkileyebilecek politika değişikliğini onaylayın.',done:() => {dialog.close();return render();}}));}),tokensWrite() && b('Erişim kodu',async () => {if (await confirm('Erişim kodu oluşturmayı onaylayın.')) secret((await api(`/tokens/${k.id}/access-code`,{confirmed:true})).value,'Erişim kodu',[['Ad',k.name],['Kimlik',k.id]]);}))]))));
 	if (tokensWrite()) main.append(form('Toplu işlemler',[field('İşlem','action','select','revoke',[['revoke','İptal et'],['enable','Yeniden etkinleştir'],['quota','Kota değiştir'],['expiry','Son kullanım']]),field('Kota (GiB)','max_gib','number',0),field('Cihaz sınırı','max_clients','number',1),field('Son kullanım','expires','datetime-local')],flat => api('/tokens/bulk',{...flat,ids:[...selected].join('\n')}),{confirm:'Seçili erişim anahtarlarına toplu işlem uygulanacak. Onaylıyor musunuz?',done:render}));
 	main.append(actions(data.page > 0 && link('Önceki',`/access-keys?p=${data.page-1}`),data.hasMore && link('Sonraki',`/access-keys?p=${data.page+1}`)));
 }
@@ -298,8 +362,20 @@ async function reports() {
 }
 async function integrations() {const data=await api('/integrations');page('Entegrasyonlar',box('Ödüllü reklam doğrulaması',n('p',{},t(data.enabled ? 'Etkin' : 'Devre dışı')),help('Ödül doğrulama kimliğini yalnız güvenilir sunucuyla paylaşın. İstemci uygulamasına koymayın.'),b('Bağlantıyı yenile',async () => {if(await confirm('Mevcut doğrulama kimliği geçersiz olacak. Onaylıyor musunuz?')) secret((await api('/integrations',{confirmed:true})).value);},'danger')));}
 function refreshLater(){retryTimer=setTimeout(() => {if(!document.querySelector('dialog')&&!main.dataset.dirty)render();else refreshLater();},30000);}
+function preparation(error) {
+	main=n('main',{class:'spa-preparation'});
+	root.replaceChildren(main);
+	document.title=`Hoodmin · ${t('Hazırlanıyor')}`;
+	main.append(n('header',{class:'preparation-header'},n('div',{class:'preparation-brand'},
+		n('span',{class:'brand-mark'},'HM'),n('div',{},n('strong',{},'Hoodmin'),n('small',{},t('VPN yönetimi')))),controls()),
+		box('Hoodmin hazırlanıyor',n('span',{class:'badge'},t('Hazırlanıyor')),
+			n('p',{role:'status',class:'preparation-status'},t(error.code==='upgrade_pending' ? error.message : 'Hizmet bağlantısı bekleniyor.')),
+			n('p',{class:'muted'},t('Hazırlık arka planda sürüyor. Sistem hazır olduğunda bu ekran otomatik olarak devam eder.')),
+			b('Şimdi kontrol et',render)));
+	retryTimer=setTimeout(render,5000);
+}
 async function render() {
-	const serial=++navigation;requests.abort();requests=new AbortController();clearTimeout(retryTimer);
+	const serial=++navigation;root.setAttribute('aria-busy','true');requests.abort();requests=new AbortController();clearTimeout(retryTimer);
 	try {
 		const current=location.pathname.replace(/\/+$/,'') || '/';
 		if(current!==location.pathname)history.replaceState({},'',current+location.search+location.hash);
@@ -327,10 +403,11 @@ async function render() {
 	} catch(error) {
 		if(serial!==navigation)return;
 		if(error.status===401 && location.pathname!=='/signin') return go('/signin');
+		if(error.code==='upgrade_pending' || [502,503,504].includes(error.status) || !error.status) { preparation(error); return; }
 		if(!main?.isConnected){main=n('main',{class:'spa-loading'});root.replaceChildren(main);}
 		main.replaceChildren(box('İşlem tamamlanamadı.',n('p',{role:'alert'},t(error.code==='upgrade_pending' ? error.message : [502,503,504].includes(error.status)||!error.status ? 'Hizmet geçici olarak kullanılamıyor. Lütfen daha sonra yeniden deneyin.' : error.message)),b('Yeniden dene',render)));
 		if([502,503,504].includes(error.status)||!error.status)retryTimer=setTimeout(render,10000);
-	}
+	} finally { if(serial===navigation)root.setAttribute('aria-busy','false'); }
 }
 
 

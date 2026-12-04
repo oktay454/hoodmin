@@ -10,7 +10,7 @@ Hoodmin, VpnHood VPN ortamını yöneten modüler bir Rust uygulamasıdır. Gene
 - Nginx: panelin TLS sonlandırması; Hoodmin varsayılan `127.0.0.1:3080` üzerinde veya seçilen ağ adresinde dinler. İsteğe bağlı `trusted_proxies`, IP/CIDR eşlemesiyle yalnız istemci IP başlıklarına güveni belirler; bağlantıları engellemez. Nginx ayrı kapsayıcıdaysa özel ağ üzerinden doğrudan bağlanabilir; Hoodmin yanında ek Nginx gerekmez.
 - Resmî VpnHood sunucusu: panelin `/api/agent/` yoluna HTTPS isteği yapar. VPN trafiği istemci ile bu sunucu arasındadır; panelden geçmez.
 - SSH yürütücüsü: yalnız resmî kurulum/yeniden kurulum işi. Agent protokolünde genel kabuk komutu yoktur.
-- Certbot: sunucu başına HTTP-01 AutoSign; ayrıcalıksız hizmet hesabında çalışır.
+- `instant-acme`: yerleşik HTTP-01 AutoSign; CA ile protokolü Rust içinde yürütür, doğrulama yanıtını uzak VPN sunucusu sunar.
 
 ## Kimlik ve yetki
 
@@ -22,7 +22,7 @@ Beş rol owner/admin/operator/token_writer/viewer vardır. Kiracı kaynakları o
 
 Kaynak tablolarında zorunlu satır düzeyi güvenlik (FORCE RLS) ve kiracı içeren yabancı anahtarlar vardır. İşlem kapsamındaki kiracı ayarı bağlantı havuzuna sızmaz. Giriş öncesi hesap/oturum kimlik tabloları küreseldir. Uygulamanın veritabanı rolü süper kullanıcı değildir ve RLS atlayamaz. Rol/veritabanı bağlantı dizesinden seçilir; sistem hesabı/grubu `hoodmin` olur.
 
-Sunucu yapılandırmaları, PFX ve yayıncı sırları kaynak/kimlik bağlamına bağlı AES-256-GCM ile korunur. Ana anahtar ayrı 0600 dosyadadır. AutoSign'ın standart Certbot hesap/sertifika dosyaları özel izinlerle ACME ağacında tutulur; bu dosyalar ayrıca veritabanı kasasıyla şifrelenmez. Yedekleme ikisini de kapsar.
+Sunucu yapılandırmaları, PFX ve yayıncı sırları kaynak/kimlik bağlamına bağlı AES-256-GCM ile korunur. Ana anahtar ayrı 0600 dosyadadır. AutoSign hesabı, devam eden sertifika talebi ve sertifika/özel anahtarları aynı şifreli veritabanı kasasında tutulur. Yedekleme veritabanını ve ana anahtarı birlikte kapsar.
 
 Denetim kaydında uygulamanın UPDATE/DELETE yetkisi yoktur. Hazır iş bulma SQL işlevleri sabit arama yolu kullanır ve yalnız opak iş/kiracı kimliklerini döndürür; iş verisi kiracı işlemi içinde okunur.
 

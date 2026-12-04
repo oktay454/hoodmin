@@ -20,8 +20,15 @@ pub const WINDOWS_INSTALLER: &str = "https://github.com/vpnhood/VpnHood.App.Serv
 pub fn settings(origin: &str, credential: &str) -> Value {
 	json!({"HttpAccessManager":{"BaseUrl":origin,"Authorization":format!("Bearer {credential}")},"ManagementSecret":STANDARD.encode(crypto::random::<16>()),"AllowAnonymousTracker":false,"LogLevel":"Information"})
 }
-fn shell_quote(value: &str) -> String {
-	format!("'{}'", value.replace('\'', "'\"'\"'"))
+fn bash_quote(value: &str) -> String {
+	format!(
+		"\"{}\"",
+		value
+			.replace('\\', "\\\\")
+			.replace('"', "\\\"")
+			.replace('$', "\\$")
+			.replace('`', "\\`")
+	)
 }
 fn ps_quote(value: &str) -> String {
 	format!("'{}'", value.replace('\'', "''"))
@@ -35,13 +42,10 @@ pub fn commands(settings: &Value) -> (String, String) {
 		.unwrap_or_default();
 	let secret = settings["ManagementSecret"].as_str().unwrap_or_default();
 	let linux = format!(
-		"sudo bash -c {}",
-		shell_quote(&format!(
-			"bash <(wget -qO- {LINUX_INSTALLER}) -managementSecret {} -httpBaseUrl {} -httpAuthorization {}",
-			shell_quote(secret),
-			shell_quote(origin),
-			shell_quote(authorization)
-		))
+		"bash <(wget -qO- {LINUX_INSTALLER}) -managementSecret {} -httpBaseUrl {} -httpAuthorization {}",
+		bash_quote(secret),
+		bash_quote(origin),
+		bash_quote(authorization)
 	);
 	let windows = format!(
 		"[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; & ([ScriptBlock]::Create((Invoke-WebRequest -UseBasicParsing {}).Content)) -managementSecret {} -httpBaseUrl {} -httpAuthorization {}",
@@ -353,11 +357,48 @@ mod tests {
 	use super::*;
 	#[test]
 	fn generated_commands_quote_shell_and_powershell_values() {
-		assert_eq!(shell_quote("a'b"), "'a'\"'\"'b'");
+		assert_eq!(bash_quote("a'b"), "\"a'b\"");
 		assert_eq!(ps_quote("a'b"), "'a''b'");
 		let config = settings("https://manager.example", "tenant.server.secret");
 		let (linux, windows) = commands(&config);
 		assert!(linux.contains(LINUX_INSTALLER) && windows.contains(WINDOWS_INSTALLER));
+		assert!(linux.starts_with("bash <(wget -qO- "));
+		assert!(linux.contains("-httpBaseUrl \"https://manager.example\""));
 		assert_eq!(config["AllowAnonymousTracker"], false);
+	}
+	#[test]
+	fn manual_bash_command_preserves_literal_arguments_without_expansion() {
+		let config = json!({"HttpAccessManager":{
+			"BaseUrl": "https://manager.example/$HOME/\"quoted\"`printf BAD`\\",
+			"Authorization": "Bearer a'b\"c$(printf BAD)`printf BAD`\\end"
+		},"ManagementSecret":"a/b+=="});
+		let (linux, _) = commands(&config);
+		// Replace wget locally: the generated command never downloads or installs anything.
+		let script = format!("wget() {{ printf '%s\\n' 'printf \"%s\\0\" \"$@\"'; }}\n{linux}");
+		let output = std::process::Command::new("bash")
+			.arg("-c")
+			.arg(script)
+			.output()
+			.unwrap();
+		assert!(output.status.success());
+		let actual = output
+			.stdout
+			.split(|byte| *byte == 0)
+			.filter(|part| !part.is_empty())
+			.map(|part| std::str::from_utf8(part).unwrap())
+			.collect::<Vec<_>>();
+		assert_eq!(
+			actual,
+			[
+				"-managementSecret",
+				"a/b+==",
+				"-httpBaseUrl",
+				config["HttpAccessManager"]["BaseUrl"].as_str().unwrap(),
+				"-httpAuthorization",
+				config["HttpAccessManager"]["Authorization"]
+					.as_str()
+					.unwrap()
+			]
+		);
 	}
 }

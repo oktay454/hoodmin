@@ -1,4 +1,4 @@
-.TH HOODMIN-CLI 8 "2026-12-03" "Hoodmin 0.5.2" "System Administration"
+.TH HOODMIN-CLI 8 "2026-12-04" "Hoodmin 0.6.0" "System Administration"
 .SH NAME
 hoodmin-cli \- configure, maintain and manage Hoodmin
 .SH SYNOPSIS
@@ -20,11 +20,9 @@ keys status|rotate --confirmed: inspect key IDs or transactionally rewrap all en
 .br
 backup policy|prune [--apply]: configure retention or preview/apply removal of verified backups.
 .br
-backup create|export|pull: create, encrypt or fetch backups. pg_dump and age are optional external tools.
+backup create|export|pull: create, encrypt or fetch backups. pg_dump is installed through the postgresql-client dependency; age is optional.
 .br
 service start|stop|restart|status|enable|disable: control the local service.
-.br
-acme-hook: internal Certbot HTTP01 callback.
 .br
 upgrade [--watch|--status|--request|--wait SECONDS]: root-only resumable upgrade coordinator. Normally managed by hoodmin-upgrade.service and package postinst. SQL uses the native Rust driver; pg_dump is required for pre-migration backups.
 .br

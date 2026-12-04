@@ -1,6 +1,7 @@
 #![recursion_limit = "512"]
 
 mod acme;
+mod acme_client;
 mod agent;
 mod auth;
 mod certificates;

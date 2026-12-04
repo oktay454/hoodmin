@@ -204,7 +204,6 @@ async fn supervise(state: Runtime, path: PathBuf) {
 				let publications = tokio::spawn(crate::publication::worker(store.clone()));
 				let acme = tokio::spawn(crate::acme::worker(
 					store.clone(),
-					settings.database_url.clone().unwrap_or_default(),
 					settings.master_key_file.clone(),
 				));
 				loop {

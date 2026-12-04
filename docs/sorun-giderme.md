@@ -48,9 +48,9 @@ Kurulum sırasında verdiğiniz e-posta ve rastgele parola `/root/hoodmin-first-
 1. Alan adının A ve varsa AAAA kaydını kontrol edin. Dış TCP 80 panel yerine **VPN sunucusuna** gitmelidir.
 2. Sunucu çevrimiçi olmalı ve merkezi HTTP-01 ayarını alabilmelidir. Başka süreç aynı portu kullanmamalıdır.
 3. AutoSign ekranında test/gerçek CA seçimini, son hatayı ve sonraki kontrolü inceleyin. Test sertifikası VPN'e uygulanmaz.
-4. Ayrıntılı Certbot günlüğü `/var/lib/hoodmin/acme/` içindeki görev çalışma ağacındadır; özel anahtar/hesap dosyalarını paylaşmayın.
+4. Ayrıntılı ACME hatası `journalctl -u hoodmin.service` günlüğündedir; panelde sade bir hata gösterilir. Yerleşik istemci için Certbot kurulmaz. Hesap ve özel anahtarlar şifreli veritabanında tutulur; anahtarları veya yedekleri paylaşmayın.
 5. Çalışan işte düzenleme yapılamaz. Elle tekrar için beş dakika bekleyin. Normal kontrol 12 saattir; her kontrolde yeni sertifika istenmez.
-6. Eşzamanlı HTTP-01 ayar değişimi saptanırsa temizlik üzerine yazmaz; iş durumunu ve dinleyici bayrağını inceleyin. Aynı sertifikayı ikinci Certbot zamanlayıcısıyla yönetmeyin.
+6. Eşzamanlı HTTP-01 ayar değişimi saptanırsa temizlik üzerine yazmaz; iş durumunu ve dinleyici bayrağını inceleyin. Aynı sertifikayı ikinci bir zamanlayıcıyla yönetmeyin.
 
 ## Harici yayım başarısız
 

@@ -1,3 +1,66 @@
+hoodmin (0.6.0-5~deb13u1) trixie; urgency=medium
+
+  * Restore HTTP-01 before certificate deployment to avoid false ACME failures.
+  * Recover cached issued certificates and preserve concurrent listener edits.
+  * Move contextual help to headings and align server action toolbars.
+  * Format AutoSign timestamps consistently with local certificate dates.
+
+ -- Hoodmin maintainers <vpn@oktayaktogan.com.tr>  Fri, 04 Dec 2026 18:45:00 +0300
+
+hoodmin (0.6.0-4~deb13u1) trixie; urgency=medium
+
+  * Complete package configuration independently of application preparation.
+  * Queue service startup without waiting for backups or database migrations.
+  * Defer missing-key and configuration issues to the upgrade coordinator.
+  * Serve a branded preparation page with automatic recovery and language/theme
+    controls while the management API is unavailable.
+
+ -- Hoodmin maintainers <vpn@oktayaktogan.com.tr>  Fri, 04 Dec 2026 18:00:00 +0300
+
+hoodmin (0.6.0-3~deb13u1) trixie; urgency=medium
+
+  * Preserve redacted pg_dump diagnostics in private backup logs.
+  * Include bounded failure details in upgrade and CLI error output.
+
+ -- Hoodmin maintainers <vpn@oktayaktogan.com.tr>  Fri, 04 Dec 2026 17:40:51 +0300
+
+hoodmin (0.6.0-2~deb13u1) trixie; urgency=medium
+
+  * Depend on postgresql-client for mandatory pre-migration pg_dump backups.
+  * Align installation, upgrade and backup documentation with dependencies.
+
+ -- Hoodmin maintainers <vpn@oktayaktogan.com.tr>  Fri, 04 Dec 2026 11:11:17 +0300
+
+hoodmin (0.6.0-1~deb13u1) trixie; urgency=medium
+
+  * Replace Certbot with native instant-acme HTTP-01 AutoSign.
+  * Encrypt persistent ACME credentials, orders and certificates in PostgreSQL.
+  * Schedule ARI-aware renewal and recover interrupted orders automatically.
+  * Migrate existing certificate lineages without forced certificate issuance.
+  * Remove the optional Certbot package suggestion and internal hook command.
+  * Present access-key results and VPN status as structured, copyable fields.
+  * Highlight active menus, server/group tabs and account navigation.
+
+ -- Hoodmin Maintainers <vpn@oktayaktogan.com.tr>  Fri, 04 Dec 2026 11:00:00 +0300
+
+hoodmin (0.5.4-1~deb13u1) unstable; urgency=medium
+
+  * Present a direct Bash installation command with readable quoted arguments.
+  * Preserve literal argument values without nested shell expansion.
+  * Document that the manual installer runs as root in a Bash shell.
+  * Serve VpnHood 9.1 Tower endpoints alongside the existing agent protocol.
+
+ -- Hoodmin maintainers <vpn@oktayaktogan.com.tr>  Thu, 03 Dec 2026 22:00:00 +0300
+
+hoodmin (0.5.3-1~deb13u1) unstable; urgency=medium
+
+  * Format certificate dates in the browser's local time zone.
+  * Show a copyable Linux installation command separately from appsettings.
+  * Add explicit administrator-only server removal with name confirmation,
+    tenant isolation and transactional cleanup of dependent VPN records.
+
+ -- Hoodmin maintainers <vpn@oktayaktogan.com.tr>  Thu, 03 Dec 2026 21:00:00 +0300
+
 hoodmin (0.5.2-1~deb13u1) unstable; urgency=medium
 
   * Accept IPv4/IPv6 proxy CIDRs alongside individual addresses.

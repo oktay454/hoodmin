@@ -16,22 +16,19 @@ use uuid::Uuid;
 use vpnhood_protocol::{ServerCommand, ServerStatus, SessionRequest, SessionUsage, Traffic};
 
 pub fn router(store: Store) -> Router {
+	let protocol = Router::new()
+		.route("/configure", post(configure))
+		.route("/status", post(status))
+		.route("/sessions", post(create_session).get(all_sessions))
+		.route("/sessions/{id}", get(get_session))
+		.route("/sessions/{id}/usage", post(add_usage))
+		.route("/sessions/usages", post(add_usages))
+		.route("/acme/http01_key_authorization", get(acme_authorization));
 	Router::new()
 		.route("/healthz", get(|| async { "ok" }))
 		.route("/api/hooks/ad/{tenant}", post(reward_receipt))
-		.route("/api/agent/configure", post(configure))
-		.route("/api/agent/status", post(status))
-		.route(
-			"/api/agent/sessions",
-			post(create_session).get(all_sessions),
-		)
-		.route("/api/agent/sessions/{id}", get(get_session))
-		.route("/api/agent/sessions/{id}/usage", post(add_usage))
-		.route("/api/agent/sessions/usages", post(add_usages))
-		.route(
-			"/api/agent/acme/http01_key_authorization",
-			get(acme_authorization),
-		)
+		.nest("/api/agent", protocol.clone())
+		.nest("/api/tower", protocol)
 		.layer(DefaultBodyLimit::max(512 * 1024))
 		.with_state(store)
 }

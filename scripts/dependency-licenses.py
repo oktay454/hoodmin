@@ -19,6 +19,12 @@ def notices(package, destination):
 	if package["license_file"]:
 		files.add(root / package["license_file"])
 	if not files:
+		# Some upstream crates omit workspace-root notices. Only reviewed,
+		# version-specific copies may fill that gap; builds never fetch licenses.
+		root = Path(__file__).resolve().parents[1] / "debian/dependency-notices" / f'{package["name"]}-{package["version"]}'
+		if root.is_dir():
+			files = {path for path in root.iterdir() if path.is_file() and is_notice(path)}
+	if not files:
 		raise SystemExit(f'No license notice found for {package["name"]} {package["version"]}')
 	copied = []
 	for path in sorted(files):

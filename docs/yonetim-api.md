@@ -1,6 +1,6 @@
 # Hoodmin JSON yönetim API'si
 
-Bu, Hoodmin'in bağımsız API'sidir. Kapalı kaynak Console'un özel API sözleşmesinin kopyası değildir. VpnHood sunucularının kullandığı `/api/agent/` ayrı ve VpnHood uyumludur.
+Bu, Hoodmin'in bağımsız API'sidir. Kapalı kaynak Console'un özel API sözleşmesinin kopyası değildir. VpnHood sunucularının kullandığı `/api/agent/` ve `/api/tower/` yolları ayrı ve VpnHood uyumludur.
 
 ## Kimlik ve yetki
 
@@ -12,7 +12,7 @@ Bot istek başlığı `Authorization: Bearer <bot-anahtarı>`, JSON gövdelerde 
 |---|---|
 | owner / Sahip | İnsan üye; yönetici yetkileri ve sahip ataması. Son etkin sahip korunur. Bot olamaz. |
 | admin / Yönetici | Proje, ekip, botlar ve tüm yönetim işlemleri; sahip rolünü değiştiremez. |
-| operator / Operatör | Sunucu, grup, sertifika, kurulum, profiller, erişim ve oturum yönetimi; ekip/bot yönetemez. |
+| operator / Operatör | Sunucu, grup, sertifika, kurulum, profiller, erişim ve oturum yönetimi; sunucu silemez, ekip/bot yönetemez. |
 | token_writer / Erişim anahtarı yazarı | Erişim anahtarı/profili/kodu, anahtar indirme ve VPN oturumlarını kapatma; sunucu ayarını değiştiremez. |
 | viewer / Salt okunur | Liste, durum ve korunmuş gelişmiş ayarlar; erişim sırrını indiremez, değişiklik yapamaz. |
 
@@ -26,6 +26,9 @@ Bot istek başlığı `Authorization: Bearer <bot-anahtarı>`, JSON gövdelerde 
 
 - `GET /servers/{id}/configuration`: `base_code`, düzenlenebilir `settings`, uygulama `status`.
 - `GET /servers/{id}/credential`: sunucu bağlantı kimliği yenilemesi için güncel `confirmation`; operatör yetkisi gerekir.
+- `GET /servers/{id}/installation`: sunucuya özel `settings`, Linux/Windows `commands` ve `jobs`; operatör yetkisi gerekir. Mevcut agent kimliğini korur. Yanıt sır içerir.
+- `GET /servers/{id}/certificates`: sertifika satırları; geçerlilik zamanı UTC RFC3339 biçimindedir. Arayüz bunu yerel saate çevirir.
+- `GET /servers/{id}/remove`: silme onayı için `id`, `name`; sahip/yönetici yetkisi gerekir.
 - `GET /tokens/{id}/key`: `{value: "vh://..."}`; anahtar yazma yetkisi gerekir.
 - `GET /tokens/{id}/download`: metin dosyası; anahtar yazma yetkisi gerekir.
 - `GET /install-jobs/{id}`: `status`, çevrilmiş `label`, sırları gizlenmiş `log`.
@@ -38,6 +41,7 @@ POST işlemleri paneldeki aynı işlevleri, kilitleri, denetim kaydını ve doğ
 |---|---|
 | `/servers` | `name`, `host`, `port`, `farm` (boş metin veya kendi grup UUID'si); yanıt `id`, bağlantı `settings` ve Linux/Windows `commands` |
 | `/servers/{id}` | `name`, `farm`, `paused`; isteğe bağlı `host`, `port` |
+| `/servers/{id}/remove` | `name` güncel sunucu adıyla tam eşleşmeli, `confirmed:true`; sahip/yönetici gerekir. Sunucu ve bağlı VPN kayıtlarını siler; denetim kaydı korunur. Etkin kurulum/ACME işi veya bağlı harici yayım varsa 409. |
 | `/servers/{id}/configuration` | `base_code`, `settings`, `confirmed:true` |
 | `/servers/{id}/routing` | `base_code`, `policy`, `advertisement`, `confirmed:true` |
 | `/servers/{id}/certificates` | `base_code`, `pfx` Base64, `password`, `tls_name`, `make_default`, `confirmed:true` |

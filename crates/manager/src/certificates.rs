@@ -1,6 +1,10 @@
 use anyhow::{Result, ensure};
 use base64::{Engine, engine::general_purpose::STANDARD};
-use openssl::{asn1::Asn1Time, hash::MessageDigest, pkcs12::Pkcs12};
+use openssl::{
+	asn1::{Asn1Time, Asn1TimeRef},
+	hash::MessageDigest,
+	pkcs12::Pkcs12,
+};
 use serde_json::{Value, json};
 
 /// Validate and normalize an uploaded PFX. Stored PFX has no password because .NET CertificateData has no password field.
@@ -40,6 +44,12 @@ pub fn import_pfx(encoded: &str, password: &str, tls_name: &str) -> Result<(Valu
 		hash,
 	))
 }
+fn timestamp(value: &Asn1TimeRef) -> Option<String> {
+	let epoch = Asn1Time::from_unix(0).ok()?;
+	let delta = epoch.diff(value).ok()?;
+	let seconds = i64::from(delta.days) * 86400 + i64::from(delta.secs);
+	Some(chrono::DateTime::from_timestamp(seconds, 0)?.to_rfc3339())
+}
 pub fn describe(config: &Value) -> Vec<(String, String, String)> {
 	config["certificates"]
 		.as_array()
@@ -51,7 +61,7 @@ pub fn describe(config: &Value) -> Vec<(String, String, String)> {
 			let cert = parsed.cert?;
 			Some((
 				value["commonName"].as_str()?.to_owned(),
-				cert.not_after().to_string(),
+				timestamp(cert.not_after())?,
 				cert.digest(MessageDigest::sha256())
 					.ok()?
 					.iter()
@@ -135,6 +145,17 @@ pub fn attach(
 #[cfg(test)]
 mod tests {
 	use super::*;
+	#[test]
+	fn certificate_dates_are_explicit_utc_instants() {
+		for (asn1, expected) in [
+			("20271203021151Z", "2027-12-03T02:11:51+00:00"),
+			("19700101000000Z", "1970-01-01T00:00:00+00:00"),
+			("19691231235959Z", "1969-12-31T23:59:59+00:00"),
+		] {
+			let time = Asn1Time::from_str_x509(asn1).unwrap();
+			assert_eq!(timestamp(&time).as_deref(), Some(expected));
+		}
+	}
 	#[test]
 	fn certificate_replacement_preserves_dns_resolution() {
 		let mut config = crate::management::make_config("vpn.example.test", 443).unwrap();

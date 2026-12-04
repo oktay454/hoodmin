@@ -60,9 +60,9 @@ hoodmin-cli upgrade --configure
 systemctl restart hoodmin-upgrade.service
 ```
 
-`upgrade` tek deneme, `upgrade --watch` tamamlanana kadar yeniden deneme yapar. Koordinatör root gerektirir. `--request` yeni kontrol isteği kaydeder; `--wait SANIYE` en fazla 60 saniye durum bekler (paket 20 kullanır). Geçici ertelemede sıfır, kalıcı hata durumunda sıfırdan farklı çıkış kodu verir. `--status` güvenli durum bilgisini JSON olarak yazar. Normalde paketin ve systemd'nin yönettiği bu işlemleri elle çağırmak gerekmez.
+`upgrade` tek deneme, `upgrade --watch` tamamlanana kadar yeniden deneme yapar. Koordinatör root gerektirir. `--request` yeni kontrol isteği kaydeder; `--wait SANIYE` elle tanılama için en fazla 60 saniye durum bekler; paket kurulumu bu seçeneği kullanmaz. Geçici ertelemede sıfır, kalıcı hata durumunda sıfırdan farklı çıkış kodu verir. `--status` güvenli durum bilgisini JSON olarak yazar. Normalde paketin ve systemd'nin yönettiği bu işlemleri elle çağırmak gerekmez.
 
-Yükseltme yönetici bağlantısı, root sahipliğinde 0600 `/etc/hoodmin/upgrade.json` dosyasının `admin_url` alanındadır; uygulamayla **aynı sunucu ve hedef veritabanına** bağlanmalıdır. `upgrade --configure` bu ayarı doğrulayıp kaydeder. İsterseniz `upgrade --configure --admin-url-file /root/YONETICI.url` ile mevcut bir URL dosyasının içeriğini bir kez içe aktarabilirsiniz; sonraki çalışmalarda kaynak dosya okunmaz. Yerel sokette `admin_url` değeri `null` kalır. Şema komutları Rust PostgreSQL sürücüsüyle çalışır; `psql` çağrılmaz. Yedek dökümü için `pg_dump` ayrıca gerekir. [Zaman aşımları, kilitler ve kurtarma](yukseltme.md).
+Yükseltme yönetici bağlantısı, root sahipliğinde 0600 `/etc/hoodmin/upgrade.json` dosyasının `admin_url` alanındadır; uygulamayla **aynı sunucu ve hedef veritabanına** bağlanmalıdır. `upgrade --configure` bu ayarı doğrulayıp kaydeder. İsterseniz `upgrade --configure --admin-url-file /root/YONETICI.url` ile mevcut bir URL dosyasının içeriğini bir kez içe aktarabilirsiniz; sonraki çalışmalarda kaynak dosya okunmaz. Yerel sokette `admin_url` değeri `null` kalır. Şema komutları Rust PostgreSQL sürücüsüyle çalışır; `psql` çağrılmaz. Yedek dökümü için gereken `pg_dump`, `postgresql-client` paket bağımlılığıyla kurulur. [Zaman aşımları, kilitler ve kurtarma](yukseltme.md).
 
 ## Web işlemlerini API üzerinden çalıştırma
 
@@ -125,13 +125,13 @@ hoodmin-cli backup create
 hoodmin-cli backup export
 ```
 
-Yerel sokette yönetici dökümü yerel `postgres` hesabından alınır. Uzak sunucuda uygulama rolü RLS atlayamadığı için `--admin-url-file` ile **uygulamanın veritabanını hedefleyen** yedek yetkili bağlantı verilmelidir. `pg_dump`, şifreli dışa aktarımda ayrıca `age` gerekir. Bu araçları komut kendiliğinden kurmaz. [Yedekleme ve kurtarma](yedekleme.md).
+Yerel sokette yönetici dökümü yerel `postgres` hesabından alınır. Uzak sunucuda uygulama rolü RLS atlayamadığı için `--admin-url-file` ile **uygulamanın veritabanını hedefleyen** yedek yetkili bağlantı verilmelidir. `pg_dump` paket bağımlılığıyla kurulur; şifreli dışa aktarım için `age` ayrıca gerekir. CLI komutları kendileri paket kurmaz. [Yedekleme ve kurtarma](yedekleme.md).
 
 `backup pull`, sabit SSH komutuyla sınırlandırılmış bir hesaptan şifreli dosyayı alır; sunucu parmak izi ve kimlik dosyası açıkça verilir. `--help` seçenekleri gösterir.
 
 ## Düşük seviyeli komutlar
 
-`create-account`, `register-server`, `create-token`, `revoke-token` ve dahili Certbot `acme-hook` komutları da aynı Rust CLI'dedir. Bunlar yerel/veritabanı düzeyindeki güvenilir işletmen araçlarıdır. Günlük ekip otomasyonu için web ile aynı yetki denetimini kullanan `api` komutlarını tercih edin. Sistem hesabı ve ana anahtara erişim, panel üye yetkisinden farklı bir işletmen yetkisidir.
+`create-account`, `register-server`, `create-token` ve `revoke-token` komutları da aynı Rust CLI'dedir. Bunlar yerel/veritabanı düzeyindeki güvenilir işletmen araçlarıdır. Günlük ekip otomasyonu için web ile aynı yetki denetimini kullanan `api` komutlarını tercih edin. Sistem hesabı ve ana anahtara erişim, panel üye yetkisinden farklı bir işletmen yetkisidir.
 
 ## Anahtarlar, saklama ve bildirimler
 

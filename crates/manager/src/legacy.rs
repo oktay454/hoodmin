@@ -1,5 +1,5 @@
 use crate::{
-	acme, auth,
+	auth,
 	crypto::{Vault, random, write_private},
 	store,
 };
@@ -14,14 +14,6 @@ use uuid::Uuid;
 
 #[derive(Subcommand)]
 pub enum Command {
-	AcmeHook {
-		#[arg(long)]
-		tenant: Uuid,
-		#[arg(long)]
-		job: Uuid,
-		#[arg(long)]
-		cleanup: bool,
-	},
 	CreateAccount {
 		#[arg(long)]
 		first: bool,
@@ -94,11 +86,6 @@ pub async fn run(command: Command, database_url: String, master_key_file: PathBu
 	let vault = crate::rotation::bind(&pool, vault).await?;
 	let state = store::Store { pool, vault };
 	match command {
-		Command::AcmeHook {
-			tenant,
-			job,
-			cleanup,
-		} => acme::hook(&state, tenant, job, cleanup).await?,
 		Command::CreateAccount {
 			first,
 			tenant,
