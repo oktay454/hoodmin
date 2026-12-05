@@ -53,7 +53,7 @@ POST işlemleri paneldeki aynı işlevleri, kilitleri, denetim kaydını ve doğ
 | `/farms/{id}/publication` | `version`, `confirmed:true`; grup anahtarları için adres yenilemeyi açar |
 | `/farms/{id}/certificates` | `base_code` = grup `version`, `pfx` Base64, `password`, `tls_name`, `make_default`, `confirmed:true`; mevcut/yeni üyelere ortak PFX dağıtır |
 | `/tokens` | `server`, `name`, `count` 1–100, `max_clients` 0–10000, `max_gib`, isteğe bağlı `profile`, RFC3339 `expires`; yanıt `keys:[{id,name,key}]` |
-| `/tokens/bulk` | boşlukla ayrılmış `ids`, `action` revoke/enable/quota/expiry; işlemine göre `max_gib`, `max_clients`, `expires` |
+| `/tokens/bulk` | boşlukla ayrılmış `ids`, `action` revoke/enable/quota/expiry/delete (`delete` için `confirmed:true`); işlemine göre `max_gib`, `max_clients`, `expires` |
 | `/tokens/{id}/policy` | `policy`, `confirmed:true`; etkin oturumları kapatır |
 | `/tokens/{id}/details` | `name`, `group_name`, `description`, `customer_id`, `order_id`, `support_id` |
 | `/tokens/{id}/access-code` | `confirmed:true`; yanıt `value` |
@@ -97,3 +97,29 @@ Arayüz veri kümeleri `/views/{page}` altındadır. Canlı olay akışı `/api/
 `GET /schema`, düzenlenebilir sunucu alan kataloğunu ve yeni profil varsayılanlarını verir. `GET /me` ayrıca `tenant_name` döndürür. Statik arayüz bütün yönetim işlemlerinde bu API'yi kullanır.
 
 `GET /notifications`, `POST /notifications/{UUID}` ve `POST /notifications/{UUID}/test` yönetici yetkisi ister. Hedef sırları okuma yanıtına girmez; sürüm ve onay kuralları uygulanır. [Hedef biçimleri ve gönderim kuralları](isletim-politikalari.md#cliapi-ile-bildirimler).
+
+## Kayıt kaldırma
+
+`POST /{resource}/{id}/remove` gövdesi: `name` tam kayıt adı, `confirmed:true`, insan oturumunda `csrf`. Desteklenen kaynaklar: `tokens`, `profiles`, `server-profiles`, `farms`, `users`, `bots`, `notifications`. Kullanıcı için `name` e-postadır. `server-profiles`, `farms` ve `notifications` ayrıca güncel `version` ister. Kullanıcı/bot ve bildirim silme yönetici; grup/sunucu profili operatör; anahtar/erişim profili token_writer veya üstü gerektirir. Bağlı grup, devam eden gönderim veya değişmiş sürüm 409 döndürür. Sunucu silme kendi `/servers/{id}/remove` uç noktasını kullanır.
+
+- `POST /tokens/{id}/access-codes/clear`: `confirmed:true`; mevcut tüm kodları iptal eder. Liste yanıtındaki `access_code_count` kod sayısıdır; özetler veya eski kodlar dönmez.
+- `POST /{servers|farms}/{id}/certificates/remove`: `base_code`, `name` TLS adı, `fingerprint` SHA-256, `confirmed:true`. Sunucuda varsayılan/son sertifika korunur; grupta yalnız dağıtım kaydı kaldırılır.
+- `POST /integrations/remove`: `confirmed:true`; ödüllü reklam doğrulama kimliğini kaldırır.
+
+## Hesap doğrulama
+
+İnsan girişindeki `/login` gövdesi isteğe bağlı `code` kabul eder. TOTP etkin ve kod yoksa `mfa_required:true` döner, oturum açılmaz. `code` güncel TOTP veya tek kullanımlık kurtarma kodudur.
+
+- `GET /account/security`: TOTP durumu, kalan kurtarma sayısı ve kendi geçiş anahtarları.
+- `POST /account/security/totp/setup`: mevcut `password`; TOTP zaten açıksa reddedilir. Kurulum sırrı, otpauth URI ve QR SVG yalnız bu adımda döner.
+- `POST /account/security/totp/enable`: aynı panel oturumundan `code`; beş dakikalık kurulum doğrulanınca `recovery_codes` döner.
+- `POST /account/security/totp/disable`: `password`, `code`, `confirmed:true`.
+- `POST /account/security/totp/recovery`: `password`, `code`, `confirmed:true`; önceki kodları geçersiz kılar, yeni `recovery_codes` döner.
+- `POST /account/security/totp/cancel`: `password`; bekleyen kurulumu kaldırır.
+- `POST /account/security/passkeys/start`: `name`, `password`, etkin TOTP için `code`; `challenge_id` ve tarayıcı `options` döner.
+- `POST /account/security/passkeys/finish`: `challenge_id`, tarayıcı `credential` yanıtı.
+- `POST /account/security/passkeys/{id}/remove`: `password`, etkin TOTP için `code`, `confirmed:true`.
+- `POST /login/passkey/start`: `email` ve `/login` GET ile alınan giriş `csrf`; `challenge_id`, `options` döner.
+- `POST /login/passkey/finish`: aynı giriş `csrf`, `challenge_id`, tarayıcı `credential`; geçerli ve kullanıcı doğrulamalı imzada normal panel oturumu açar.
+
+Oturumlu güvenlik yazmalarında mevcut oturum CSRF değeri ve Origin gerekir; botlar bu uçları kullanamaz. WebAuthn state istemciden kabul edilmez; sunucudaki tek kullanımlık kayıt, origin/RP ve auth_version kontrol edilir. [İşletim kılavuzu](hesap-guvenligi.md).

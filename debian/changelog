@@ -1,3 +1,21 @@
+hoodmin (0.7.0-2~deb13u1) trixie; urgency=medium
+
+  * Anchor every contextual help button to its section title or field label.
+  * Unify help dialogs, circular buttons, keyboard focus and mobile/RTL layout.
+
+ -- Hoodmin maintainers <vpn@oktayaktogan.com.tr>  Sat, 05 Dec 2026 04:30:00 +0300
+
+hoodmin (0.7.0-1~deb13u1) trixie; urgency=medium
+
+  * Add account TOTP enrollment, one-time recovery codes and replay protection.
+  * Add user-verified WebAuthn passkeys with server-side one-time challenges.
+  * Support protected CLI authentication and explicit root account recovery.
+  * Add scoped record removal with confirmations and dependency safeguards.
+  * Generate native-client-compatible access codes and add usage/revocation UI.
+  * Align token actions and place integration help beside its heading.
+
+ -- Hoodmin maintainers <vpn@oktayaktogan.com.tr>  Sat, 05 Dec 2026 03:30:00 +0300
+
 hoodmin (0.6.0-5~deb13u1) trixie; urgency=medium
 
   * Restore HTTP-01 before certificate deployment to avoid false ACME failures.

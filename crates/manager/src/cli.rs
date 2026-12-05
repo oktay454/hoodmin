@@ -25,6 +25,15 @@ struct Args {
 }
 #[derive(Subcommand)]
 enum Action {
+	/// Tüm doğrulayıcılar kaybolduğunda insan hesabının güvenliğini sıfırla (yalnız root).
+	AuthReset {
+		#[arg(long)]
+		email: String,
+		#[arg(long)]
+		confirmed: bool,
+		#[arg(long, hide = true)]
+		peer_helper: bool,
+	},
 	/// Sürüm uyarlamasını uygula veya durumunu incele.
 	Upgrade {
 		#[command(flatten)]
@@ -126,6 +135,19 @@ pub async fn run() -> Result<()> {
 		settings.validate()?;
 		return crate::rotation::run(&settings, command, true).await;
 	}
+	if let Action::AuthReset {
+		email,
+		confirmed,
+		peer_helper: true,
+	} = args.command
+	{
+		use std::io::Read;
+		let mut text = String::new();
+		std::io::stdin().take(65536).read_to_string(&mut text)?;
+		let settings: Settings = serde_json::from_str(&text)?;
+		settings.validate()?;
+		return crate::cli_security::reset(&settings, &email, confirmed, true).await;
+	}
 	let mut settings = Settings::load(&args.config).unwrap_or_default();
 	if let Some(value) = args.database_url {
 		settings.database_url = Some(value);
@@ -135,6 +157,9 @@ pub async fn run() -> Result<()> {
 	}
 	let dsn = settings.database_url.clone();
 	let result = match args.command {
+		Action::AuthReset {
+			email, confirmed, ..
+		} => crate::cli_security::reset(&settings, &email, confirmed, false).await,
 		Action::Keys { command, .. } => crate::rotation::run(&settings, command, false).await,
 		Action::Database { command } => crate::cli_database::run(&settings, command).await,
 		Action::OwnerInit { email } => owner_init(&args.config, &settings, &email),

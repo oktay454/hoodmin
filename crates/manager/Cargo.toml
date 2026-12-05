@@ -48,3 +48,7 @@ ipnet = { version = "2", features = ["serde"] }
 instant-acme = { version = "=0.8.6", default-features = false, features = ["ring", "time", "x509-parser"] }
 http-body-util = "0.1"
 rustls-pki-types = "1"
+
+totp-rs = { version = "=6.0.0", default-features = false, features = ["std", "otpauth"] }
+webauthn-rs = { version = "=0.6.2", features = ["danger-allow-state-serialisation"] }
+qrcode = { version = "=0.15.0", default-features = false, features = ["svg"] }

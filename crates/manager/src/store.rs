@@ -269,8 +269,11 @@ impl Store {
 		)
 		.bind(tenant)
 		.bind(token_id)
-		.fetch_one(&mut **tx)
+		.fetch_optional(&mut **tx)
 		.await?;
+		let Some(token) = token else {
+			return Ok(SessionResponse::error(Code::SessionError));
+		};
 		let token = self.roll_cycle(tx, tenant, token_id, token).await?;
 		let policy: AccessPolicy = serde_json::from_value(token.get("policy"))?;
 		let current_farm: Option<Uuid> = sqlx_core::query_scalar::query_scalar(

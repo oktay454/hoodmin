@@ -159,6 +159,30 @@ pub async fn run(settings: &Settings, action: Action, peer_helper: bool) -> Resu
 					}
 				}
 			}
+			for column in ["totp_secret", "pending_secret"] {
+				let suffix = if column == "totp_secret" {
+					"totp"
+				} else {
+					"totp-pending"
+				};
+				let rows=query(&format!("SELECT account_id,{column} AS value FROM account_security WHERE {column} IS NOT NULL ORDER BY account_id FOR UPDATE")).fetch_all(&mut *tx).await?;
+				for row in rows {
+					let account: Uuid = row.get("account_id");
+					let context = format!("{account}:{suffix}");
+					let sealed = new.seal(
+						&old.open(&row.get::<Vec<u8>, _>("value"), &context)?,
+						&context,
+					)?;
+					query(&format!(
+						"UPDATE account_security SET {column}=$2 WHERE account_id=$1"
+					))
+					.bind(account)
+					.bind(sealed)
+					.execute(&mut *tx)
+					.await?;
+					count += 1;
+				}
+			}
 			query("UPDATE vault_state SET active_key_id=$1,rotated_at=now() WHERE id")
 				.bind(new.id())
 				.execute(&mut *tx)

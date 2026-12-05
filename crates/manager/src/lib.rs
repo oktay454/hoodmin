@@ -1,5 +1,6 @@
 #![recursion_limit = "512"]
 
+mod access_codes;
 mod acme;
 mod acme_client;
 mod agent;
@@ -22,6 +23,7 @@ mod cli;
 mod cli_backup;
 mod cli_database;
 mod cli_http;
+mod cli_security;
 mod config;
 mod legacy;
 mod rotation;

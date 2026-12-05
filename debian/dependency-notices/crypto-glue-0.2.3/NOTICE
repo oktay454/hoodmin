@@ -1,0 +1,1 @@
+crypto-glue 0.2.3 declares MPL-2.0 in its published Cargo.toml; the crate and upstream tree omit the full license text. This file is the standard unmodified Mozilla Public License 2.0 from Debian common-licenses. Upstream repository: https://github.com/kanidm/crypto-glue/ ; crate vcs reference: d2fdb84f5cc13812eb4265d0582e25b21fd8375c (published as dirty).

@@ -95,6 +95,29 @@ fn certificate_hash(value: &Value) -> Option<String> {
 	let cert = Pkcs12::from_der(&raw).ok()?.parse2("").ok()?.cert?;
 	Some(STANDARD.encode(cert.digest(MessageDigest::sha1()).ok()?))
 }
+/// Remove a certificate only after identifying its exact public fingerprint.
+pub fn remove(config: &mut Value, name: &str, fingerprint: &str) -> Result<()> {
+	let entries = config["certificates"]
+		.as_array()
+		.ok_or_else(|| anyhow::anyhow!("Sertifika listesi eksik"))?;
+	let index = entries
+		.iter()
+		.position(|entry| {
+			describe(&json!({"certificates":[entry]}))
+				.iter()
+				.any(|(n, _, f)| n == name && f == fingerprint)
+		})
+		.ok_or_else(|| anyhow::anyhow!("Sertifika bulunamadı"))?;
+	ensure!(
+		entries.len() > 1
+			&& index != 0
+			&& certificate_hash(&entries[index]).as_deref()
+				!= config["publicServerToken"]["ch"].as_str(),
+		"Varsayılan veya son sertifika silinemez. Önce başka bir sertifikayı varsayılan yapın."
+	);
+	config["certificates"].as_array_mut().unwrap().remove(index);
+	Ok(())
+}
 /// Native TLS listeners select an exact X509 DNS name, then fall back to the first certificate.
 /// Preserve the VPN connection address when replacing the default certificate.
 pub fn attach(

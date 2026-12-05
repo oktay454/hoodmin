@@ -18,3 +18,5 @@ The validation baseline is Debian 13 amd64 and VpnHood 9.0.856. The panel works 
 ## License
 
 Hoodmin is free software under the GNU General Public License, version 3 or, at your option, any later version (`GPL-3.0-or-later`). [License text](LICENSE).
+
+Account authentication supports TOTP, one-time recovery codes and passkeys. [Account security guide](docs/hesap-guvenligi.md).

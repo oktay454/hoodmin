@@ -81,3 +81,11 @@ Boş Debian QA makinesindeki veritabanı/anahtar bütünleşmesi için `HOODMIN_
 Son geçişin dar kapsamlı paket sınaması için `HOODMIN_QA_UPGRADE_SMOKE=1 python3 tests/test_package_upgrade.py /ESKI/hoodmin.deb /YENI/hoodmin.deb` kullanılabilir. Bu kip gerçek paket yükseltmesini, uzak veritabanı kesintisinden sonra otomatik geçişi ve VPN kimliklerinin korunmasını doğrular; eski sürüme özel hata enjeksiyonu bölümlerini çalıştırmaz.
 
 Paket yönetimini uygulama hazırlığından bağımsız sınamak için `HOODMIN_QA_UPGRADE_ASYNC=1 python3 tests/test_package_upgrade.py /ESKI/hoodmin.deb /YENI/hoodmin.deb` kullanın. Bu kip, yedekleme hatası sırasında kurulmuş paket durumu ve temiz dpkg denetimi, arka plan tekrarları, eksik mevcut anahtarın yeniden üretilmemesi, hatalı şema/yapılandırma ve müdahalesiz toparlanmayı sınar. Gerçek Nginx bütün istekleri Hoodmin’e iletir; sayfalar/sabit dosyalar erişilebilirken API hazırlığı kapalı kalır. İsteğe bağlı `HOODMIN_QA_PREVIOUS_FAILED_DEB` ile önce eski paketin yarım kalan kurulumunu oluşturup yeni paketin bunu tamamladığı doğrulanır. Yalnız boş QA ortamında çalıştırın.
+
+## Hesap güvenliği ve kayıt yaşam döngüsü
+
+`tests/test_runtime_cli.py`, kendi geçici PostgreSQL/TLS ortamında `test_record_removal.py` ve `test_account_security.py` betiklerini de çalıştırır. Gerçek API'de silme onayı, CSRF/Origin, rol/kiracı sınırı, bağlı verilerin işlemsel temizliği, VpnHood erişim kodu biçimi ve kodla gerçek oturum açma sınanır.
+
+TOTP sınaması kitaplıktan bağımsız Python HMAC-SHA1 ile kod üretir; geçerlilik, tekrar kullanım, kurtarma kodunun tek kullanımlılığı, şifreli saklama ve anahtar döndürme denetlenir. `test_passkeys.mjs`, yalnız bu izole ortamda Chromium'un CTAP2 sanal doğrulayıcısıyla gerçek imzalı WebAuthn kaydı/girişi, geçersiz origin/imza reddi, tek kullanımlık sınama verisi, kullanıcı doğrulaması ve anahtar silmeyi sınar. QA'nın yalnız geçici yaprak sertifikası SPKI değeri tarayıcıya tanıtılır; genel TLS doğrulaması kapatılmaz. Gerçek biyometrik cihaz veya farklı tarayıcılarda kullanıcı deneyimi sınamasının yerine geçmez.
+
+Acil root sıfırlaması ve parola/TOTP/CLI girişleri de aynı geçici hesaplarla doğrulanır. Üretim hesabının TOTP sırrı veya geçiş anahtarı sınama için kullanılmaz.

@@ -6,26 +6,40 @@ import {tmpdir} from 'node:os';
 import {spawn} from 'node:child_process';
 
 const base=new URL('../crates/manager/web/',import.meta.url);
+const catalog=JSON.parse(await readFile(new URL('../crates/protocol/contract-catalog.json',import.meta.url)));
 const id='11111111-1111-4111-8111-111111111111',name='Sınama İstanbul';
 const command=`bash <(QA_ONLY_INSTALLER) --authorization "sample-only"`;
 const settings={HttpAccessManager:{BaseUrl:'https://qa.example.invalid',Authorization:'Bearer sample-only'},ManagementSecret:'sample-only'};
 const servers=[{id,name,host:'vpn.example.invalid',port:443,seen:'—',status:'Çevrimdışı',online:false,cpu:0,memory:0,sessions:0}];
 let browser,ws,seq=0,deletions=0,role='owner';
-let keys=[];
+let keys=[],codeCount=0,removedKeys=0,writes=0;
 const pending=new Map(),errors=[];
 const profile=await mkdtemp(tmpdir()+'/hoodmin-server-ui-');
 const server=createServer(async(req,res)=>{
 	try {
 		if(req.url.startsWith('/api/manage')) {
 			const path=req.url.slice('/api/manage'.length);let data;
-			if(req.method==='POST') {let body='';for await(const part of req)body+=part;data=JSON.parse(body);}
+			if(req.method==='POST') {writes++;let body='';for await(const part of req)body+=part;data=JSON.parse(body);}
 			let output={};let status=200;
 			if(path==='/me')output={email:'qa@example.invalid',tenant_name:'QA',role,csrf:'sample-only'};
 			else if(path==='/tokens' && req.method==='POST') {keys=[{id:'22222222-2222-4222-8222-222222222222',name:data.name+' 1',key:'vh://qa-first-only'},{id:'33333333-3333-4333-8333-333333333333',name:data.name+' 2',key:'vh://qa-second-only'}];output={keys};}
 			else if(path.startsWith('/tokens?'))output={items:keys.map(key=>({...key,server_id:id,sent:0,received:0})),page:0,hasMore:false};
 			else if(path==='/views/tokens')output={servers,profiles:[]};
+			else if(path==='/integrations')output={enabled:true};
+			else if(path==='/account/security')output={totp_enabled:true,recovery_remaining:9,passkeys:[{id,name:'QA key',created_at:'2026-12-05T00:00:00Z'}]};
+			else if(path.endsWith('/access-code')){codeCount++;output={value:'19ABCDEFGHIJKLMNOPQR'};}
+			else if(path.endsWith('/access-codes/clear')){codeCount=0;output={ok:true};}
+			else if(path.startsWith('/tokens/') && path.endsWith('/remove')){
+				const key=keys.find(k=>path.includes(k.id));
+				if(!key||data.name!==key.name||!data.confirmed){status=400;output={error:'Onay için kayıt adını tam olarak yazın.'};}
+				else{removedKeys++;keys=keys.filter(k=>k.id!==key.id);output={ok:true};}
+			}
 			else if(path.endsWith('/key'))output={value:keys[0].key};
-			else if(path==='/schema')output={catalog:{classes:Object.fromEntries(['ServerConfig','SessionOptions','TrackingOptions','NetFilterOptions'].map(key=>[key,{fields:[]}]))}};
+			else if(path==='/schema')output={catalog,policy:{isPremium:true},management:{}};
+			else if(path==='/notifications')output={channels:[],deliveries:[]};
+			else if(path.startsWith('/server-profiles?'))output={items:[],page:0,hasMore:false};
+			else if(path.endsWith('/routing'))output={name,base_code:'qa',policy:{serverLocation:'QA'},advertisement:{}};
+			else if(path.endsWith('/destinations'))output={items:[]};
 			else if(path.endsWith('/autosign'))output={id,name,order:{domain:'vpn.example.invalid',status:'Succeeded',last_attempt:'2026-12-04T15:25:06Z',last_success:'2026-12-04T15:25:41Z',expires_at:'2027-03-04T14:26:54Z',next_due:'2026-12-05T03:25:42Z',message:'Tamamlandı.',version:'qa',enabled:true,staging:false}};
 			else if(path.endsWith('/configuration'))output={name,base_code:'qa',settings:{},status:{configCode:'qa',cpuUsage:25,sessionCount:3,availableMemory:104857600,tunnelSpeed:{sent:100,received:200}}};
 			else if(path.endsWith('/server-profile'))output={name,members:1,profiles:[],version:'qa'};
@@ -66,10 +80,94 @@ async function evaluate(expression) {
 }
 async function wait(expression) {
 	for(let i=0;i<80;i++){if(await evaluate(`document.querySelector("#app")?.getAttribute("aria-busy")!=="true" && (${expression})`))return;await new Promise(r=>setTimeout(r,100));}
-	throw Error('Browser condition timed out: '+expression);
+	throw Error('Browser condition timed out: '+expression+'; '+JSON.stringify(await evaluate(`({dialogs:Array.from(document.querySelectorAll('dialog')).map(d=>d.innerText),rows:document.querySelectorAll('tbody tr').length})`)));
 }
 async function navigate(path,condition='!!document.querySelector("main h1")') {
 	await c('Page.navigate',{url:origin+path});await wait(condition);
+}
+async function checkHelp(scope, expected, context) {
+	const before=writes;
+	const buttons=await evaluate(`(()=>{
+		const scope=document.querySelector(${JSON.stringify(scope)});
+		return Array.from(scope.querySelectorAll('.help-trigger')).map(button=>{
+			const parent=button.parentElement,caption=parent.querySelector(':scope>span,:scope>label');
+			const r=button.getBoundingClientRect(),p=parent.getBoundingClientRect(),c=caption?.getBoundingClientRect();
+			const rtl=getComputedStyle(parent).direction==='rtl',gap=c && (rtl ? c.left-r.right : r.left-c.right);
+			return {name:button.getAttribute('aria-label'),caption:caption?.textContent,
+				anchored:parent.matches('h2.spa-title-help,.spa-field-heading'),
+				circle:Math.abs(r.width-r.height)<1 && r.width>=22 && r.width<=28 && getComputedStyle(button).borderRadius==='50%',
+				aligned:c && Math.abs((r.top+r.height/2)-(c.top+c.height/2))<2 && gap>=6 && gap<=10,
+				contained:r.left>=p.left-1 && r.right<=p.right+1,
+				accessible:button.type==='button' && !button.disabled && button.getAttribute('aria-haspopup')==='dialog',
+				labelled:!parent.matches('.spa-field-heading') || !!document.getElementById(caption?.htmlFor)};
+		});
+	})()`);
+	assert.equal(buttons.length,expected,context);
+	for(const button of buttons)assert(button.anchored && button.circle && button.aligned && button.contained && button.accessible && button.labelled && button.name.includes(button.caption),context+': '+JSON.stringify(button));
+	for(let i=0;i<buttons.length;i++) {
+		const count=await evaluate('document.querySelectorAll("dialog[open]").length');
+		const values=await evaluate(`Array.from(document.querySelector(${JSON.stringify(scope)}).querySelectorAll('input,select,textarea')).map(input=>[input.name,input.value,input.checked])`);
+		await evaluate(`window.qaHelp=document.querySelector(${JSON.stringify(scope)}).querySelectorAll('.help-trigger')[${i}];window.qaHelp.focus()`);
+		await c('Input.dispatchKeyEvent',{type:'keyDown',key:'Enter',code:'Enter',windowsVirtualKeyCode:13,text:'\r',unmodifiedText:'\r'});
+		await c('Input.dispatchKeyEvent',{type:'keyUp',key:'Enter',code:'Enter',windowsVirtualKeyCode:13});
+		await wait('!!document.querySelector("dialog.spa-help-modal[open]")').catch(error=>{throw Error(context+': '+error.message);});
+		assert(await evaluate(`(()=>{const d=document.querySelector('dialog.spa-help-modal');return d.querySelector('.spa-help-body').textContent.length>30 && d.getAttribute('aria-label')===window.qaHelp.getAttribute('aria-label') && d.scrollWidth<=d.clientWidth+1 && d.getBoundingClientRect().width<=560 && d.getBoundingClientRect().right<=innerWidth+1;})()`),context+': help dialog');
+		if(i%2)await evaluate('document.querySelector("dialog.spa-help-modal header button").click()');
+		else {
+			await c('Input.dispatchKeyEvent',{type:'keyDown',key:'Escape',code:'Escape',windowsVirtualKeyCode:27});
+			await c('Input.dispatchKeyEvent',{type:'keyUp',key:'Escape',code:'Escape',windowsVirtualKeyCode:27});
+		}
+		await wait('!document.querySelector("dialog.spa-help-modal")');
+		assert.equal(await evaluate('document.querySelectorAll("dialog[open]").length'),count,context+': enclosing dialog retained');
+		assert(await evaluate('document.activeElement===window.qaHelp'),context+': focus restored');
+		assert.deepEqual(await evaluate(`Array.from(document.querySelector(${JSON.stringify(scope)}).querySelectorAll('input,select,textarea')).map(input=>[input.name,input.value,input.checked])`),values,context+': fields unchanged');
+	}
+	assert.equal(writes,before,context+': help must not submit a form or change data');
+}
+async function allHelpLayouts() {
+	const contexts=[
+		['/servers',null,1],
+		['/servers/'+id+'/configuration',null,1],
+		['/servers/'+id+'/routing',null,1],
+		['/servers/'+id+'/autosign',null,1],
+		['/servers/'+id+'/installation',null,1],
+		['/access-keys',null,1],
+		['/access-keys','Erişim kodları',1],
+		['/server-profiles','Profil oluştur',1],
+		['/farms/'+id+'/destinations','Yayım hedefi ekle',2],
+		['/notifications',null,1],
+		['/notifications','E-posta ekle',1],
+		['/account',null,2],
+		['/integrations',null,1],
+	];
+	assert.equal(contexts.reduce((sum,[,,count])=>sum+count,0),15);
+	for(const locale of ['tr','en','ar']) {
+		const dict=JSON.parse(await readFile(new URL('assets/locales/'+locale+'.json',base)));
+		for(const theme of ['light','dark']) {
+			await evaluate(`localStorage.setItem('hoodmin.language',${JSON.stringify(locale)});localStorage.setItem('hoodmin.theme',${JSON.stringify(theme)})`);
+			for(const width of [1440,390,320]) {
+				await c('Emulation.setDeviceMetricsOverride',{width,height:1000,deviceScaleFactor:1,mobile:width<800});
+				for(const [path,open,count] of contexts) {
+					await navigate(path);
+					if(open) {
+						await evaluate(`Array.from(document.querySelectorAll('main button')).find(button=>button.textContent===${JSON.stringify(dict[open] || open)}).click()`);
+						await wait('!!document.querySelector("dialog[open]")');
+					}
+					const scope=open?'dialog[open]':'main';
+					await checkHelp(scope,count,`${locale}/${theme}/${width}/${path}/${open || 'page'}`);
+					assert(await evaluate('document.documentElement.scrollWidth<=innerWidth+1'),`${locale}/${theme}/${width}/${path}: page overflow`);
+					if(open)assert(await evaluate('document.querySelector("dialog").scrollWidth<=document.querySelector("dialog").clientWidth+1'),`${path}: form overflow`);
+					if(locale==='tr' && theme==='dark' && width===1440 && path.endsWith('/configuration') || locale==='ar' && theme==='dark' && width===390 && open==='Yayım hedefi ekle') {
+						await writeFile(`work/server-management-ui/help-${locale}-${width}.png`,Buffer.from((await c('Page.captureScreenshot',{format:'png'})).data,'base64'));
+					}
+					if(open){await evaluate('document.querySelector("dialog[open]").close()');await wait('!document.querySelector("dialog")');}
+				}
+				console.log(`PASS: All 15 help locations, contextual labels, keyboard/focus, safe nested dialogs and form values: ${locale}/${theme}/${width}`);
+			}
+		}
+	}
+	await evaluate("localStorage.setItem('hoodmin.language','tr');localStorage.setItem('hoodmin.theme','dark')");
+	await c('Emulation.setDeviceMetricsOverride',{width:1440,height:1000,deviceScaleFactor:1,mobile:false});
 }
 try {
 	browser=spawn('chromium',['--headless','--no-sandbox','--disable-gpu','--disable-dev-shm-usage','--no-first-run',
@@ -85,7 +183,7 @@ try {
 		if(message.id){const task=pending.get(message.id);pending.delete(message.id);if(task)message.error?task.reject(Error(message.error.message)):task.resolve(message.result);}
 		else if(message.method==='Runtime.exceptionThrown')errors.push(message.params.exceptionDetails.exception?.description || message.params.exceptionDetails.text);
 	});
-	await c('Runtime.enable');await c('Page.enable');
+	await c('Runtime.enable');await c('Page.enable');await c('Page.bringToFront');
 	await c('Emulation.setTimezoneOverride',{timezoneId:'Europe/Istanbul'});
 	await c('Emulation.setDeviceMetricsOverride',{width:1440,height:1000,deviceScaleFactor:1,mobile:false});
 	await navigate('/servers/'+id+'/certificates');
@@ -177,6 +275,48 @@ try {
 	await evaluate(`document.querySelector('select[aria-label]').value='tr';document.querySelector('select[aria-label]').dispatchEvent(new Event('change',{bubbles:true}))`);
 	await wait('document.documentElement.lang==="tr" && !!document.querySelector("tbody")');
 	console.log('PASS: structured access-key cards, safe text, clipboard, status fields, active navigation/tabs and RTL/mobile layout');
+	await navigate('/access-keys','!!document.querySelector(".spa-token-actions")');
+	for(const locale of ['tr','en','ar']) {
+		const dictionary=JSON.parse(await readFile(new URL('assets/locales/'+locale+'.json',base)));
+		for(const theme of ['light','dark']) {
+			await evaluate(`localStorage.setItem('hoodmin.theme',${JSON.stringify(theme)});localStorage.setItem('hoodmin.language',${JSON.stringify(locale)})`);
+			await c('Page.reload');await wait(`document.documentElement.lang===${JSON.stringify(locale)} && !!document.querySelector('.spa-token-actions')`);
+			assert(await evaluate(`(()=>{const buttons=Array.from(document.querySelector('.spa-token-actions').children).map(n=>n.getBoundingClientRect());return buttons.length===6 && buttons.slice(0,3).every(n=>Math.abs(n.top-buttons[0].top)<2) && buttons.slice(3).every(n=>Math.abs(n.top-buttons[3].top)<2) && buttons.every(n=>Math.abs(n.height-buttons[0].height)<2);})()`));
+			await evaluate(`Array.from(document.querySelector('.spa-token-actions').children).find(b=>b.textContent===${JSON.stringify(dictionary['Erişim kodları'])}).click()`);
+			await wait('!!document.querySelector("dialog .spa-title-help .help-trigger")');
+			assert(await evaluate(`document.querySelector('dialog').textContent.includes('vh://') && document.querySelector('dialog').textContent.includes(${JSON.stringify(dictionary['Mevcut erişim kodu sayısı'])})`));
+			assert(!await evaluate('!!document.querySelector("dialog pre")'));
+			await evaluate('document.querySelector("dialog").close()');await wait('!document.querySelector("dialog") && !!document.querySelector(".spa-token-actions")');
+		}
+	}
+	await evaluate("localStorage.setItem('hoodmin.theme','dark');localStorage.setItem('hoodmin.language','tr')");await c('Page.reload');await wait('document.documentElement.lang==="tr" && !!document.querySelector(".spa-token-actions")');
+	await writeFile('work/server-management-ui/token-actions.png',Buffer.from((await c('Page.captureScreenshot',{format:'png'})).data,'base64'));
+	await evaluate("Array.from(document.querySelector('.spa-token-actions').children).find(b=>b.textContent==='Erişim kodları').click()");
+	await writeFile('work/server-management-ui/access-code-help.png',Buffer.from((await c('Page.captureScreenshot',{format:'png'})).data,'base64'));
+	await evaluate("Array.from(document.querySelector('dialog').querySelectorAll('button')).find(b=>b.textContent==='Kod oluştur').click()");await wait('document.querySelectorAll("dialog").length===2');await evaluate('Array.from(document.querySelectorAll("dialog")).at(-1).querySelector(".primary").click()');
+	await wait('!!document.querySelector("dialog .spa-copy-field textarea")');assert.equal(await evaluate('document.querySelector("dialog .spa-copy-field textarea").value'),'19ABCDEFGHIJKLMNOPQR');assert.equal(codeCount,1);
+	await evaluate("Array.from(document.querySelector('dialog').querySelectorAll('button')).find(b=>b.textContent==='Tüm erişim kodlarını iptal et').click()");await wait('document.querySelectorAll("dialog").length===2');await evaluate('Array.from(document.querySelectorAll("dialog")).at(-1).querySelector(".primary").click()');await wait('!!document.querySelector("dialog [role=status]")');assert.equal(codeCount,0);
+	await evaluate('document.querySelector("dialog").close()');await wait('!document.querySelector("dialog") && !!document.querySelector(".spa-token-actions")');
+	await evaluate('document.querySelector(".spa-token-actions .danger-outline").click()');await wait('!!document.querySelector("dialog input[name=name]")');await evaluate('document.querySelector("dialog").close()');await wait('!document.querySelector("dialog")');assert.equal(removedKeys,0);
+	await evaluate('document.querySelector(".spa-token-actions .danger-outline").click()');await wait('!!document.querySelector("dialog input[name=name]")');await evaluate(`document.querySelector('dialog input[name=name]').value=${JSON.stringify(keys[0].name)};document.querySelector('dialog form').requestSubmit()`);await wait('!document.querySelector("dialog") && document.querySelectorAll("tbody tr").length===1');assert.equal(removedKeys,1);
+	await navigate('/integrations','!!document.querySelector(".spa-title-help")');assert.equal(await evaluate('document.querySelector(".help-trigger").parentElement.tagName'),'H2');assert(!await evaluate('!!document.querySelector(".spa-card>.help-trigger")'));
+	console.log('PASS: aligned token action grid, access-code instructions/create/revoke, typed removal and integration help in all themes/languages');
+	for(const locale of ['tr','en','ar']) {
+		const dict=JSON.parse(await readFile(new URL('assets/locales/'+locale+'.json',base)));
+		await evaluate(`localStorage.setItem('hoodmin.language',${JSON.stringify(locale)})`);
+		await navigate('/account','!!document.querySelector("main .spa-title-help")');
+		assert(await evaluate(`document.querySelector('main').innerText.includes(${JSON.stringify(dict['Hesap güvenliği'])}) && document.querySelector('main').innerText.includes(${JSON.stringify(dict['Kalan kurtarma kodu'])})`));
+		await evaluate(`Array.from(document.querySelectorAll('main button')).find(b=>b.textContent===${JSON.stringify(dict['TOTP kapat'])}).click()`);
+		await wait('!!document.querySelector("dialog input[name=password]")');
+		assert(await evaluate('!!document.querySelector("dialog input[name=code]") && !!document.querySelector("dialog button.danger")'));
+		await evaluate('document.querySelector("dialog").close()');await wait('!document.querySelector("dialog")');
+		await c('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true});
+		assert(await evaluate('document.documentElement.scrollWidth<=innerWidth+1'));
+		await c('Emulation.setDeviceMetricsOverride',{width:1440,height:1000,deviceScaleFactor:1,mobile:false});
+	}
+	await evaluate("localStorage.setItem('hoodmin.language','tr')");
+	console.log('PASS: account factors, contextual security help, reauthentication fields and mobile/RTL layout in three languages');
+	await allHelpLayouts();
 	await navigate('/servers','!!document.querySelector("tbody")');
 	assert(await evaluate('!!document.querySelector("tbody a[href$=installation]") && !!document.querySelector("tbody button.danger-outline")'));
 	assert(await evaluate(`(()=>{const items=Array.from(document.querySelector('.spa-server-actions').children).map(node=>node.getBoundingClientRect());return items.every(item=>Math.abs(item.top-items[0].top)<2);})()`));

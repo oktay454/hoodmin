@@ -279,8 +279,8 @@ footer { padding:13px 24px 24px; color:var(--muted); font-size:10px; }
 .login-note { margin:22px 0 0; font-size:11px; }
 .error-page { max-width:600px; margin:10vh auto; padding:30px; border:1px solid var(--line); background:var(--panel); border-radius:6px; }
 .error-page h1 { margin:25px 0 18px; }
-.help-trigger { display:inline-flex; align-items:center; justify-content:center; width:19px; height:19px; padding:0; margin-inline-start:7px; border:1px solid var(--line-strong); border-radius:50%; background:var(--raised); color:var(--muted); font-size:11px; font-weight:650; vertical-align:middle; }
-.help-trigger:hover { background:var(--accent-soft); border-color:var(--accent-text); color:var(--accent-text); }
+.button.help-trigger { display:inline-flex; flex:0 0 auto; align-items:center; justify-content:center; align-self:center; width:22px; height:22px; min-width:22px; min-height:22px; padding:0; margin:0; border:1px solid var(--line-strong); border-radius:50%; background:var(--raised); color:var(--text); font-size:12px; font-weight:650; line-height:1; }
+.button.help-trigger:hover { background:var(--accent-soft); border-color:var(--accent-text); color:var(--accent-text); }
 .modal { width:min(480px,calc(100vw - 32px)); max-height:85vh; overflow:auto; padding:25px; border:1px solid var(--line-strong); border-top:3px solid var(--accent); border-radius:7px; background:var(--panel); color:var(--text); box-shadow:0 15px 45px rgb(0 0 0 / 22%); }
 .modal::backdrop { background:rgb(18 20 17 / 55%); }
 .modal h2 { font-size:20px; margin:12px 0; }
@@ -418,7 +418,6 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 	.sidebar.spa-nav-open nav { display:flex; }
 	.skip-link { inset-inline-start:6px; }
 }
-.button.help-trigger { width:19px; height:19px; min-height:19px; padding:0; align-self:start; }
 .sidebar .brand { grid-template-columns:38px minmax(0,1fr); column-gap:10px; row-gap:3px; }
 .sidebar .brand-mark { grid-row:span 2; }
 .sidebar .brand strong { font-size:21px; line-height:1.1; }
@@ -459,11 +458,25 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 .preparation-brand small { display:block; color:var(--muted); margin-top:3px; }
 .preparation-status { margin-top:20px; }
 @media(max-width:600px) { .spa-preparation { padding:16px; margin:4vh auto; } }
-.spa-title-help { display:flex; align-items:center; gap:8px; }
-.spa-title-help>.help-trigger { flex:none; align-self:center; }
+.spa-title-help,.spa-field-heading { display:flex; align-items:center; gap:8px; min-width:0; }
+.spa-title-help>span,.spa-field-heading>label { min-width:0; overflow-wrap:anywhere; line-height:1.5; }
+.spa-help-modal { width:min(560px,calc(100vw - 28px)); }
+.spa-help-modal>header { align-items:flex-start; padding-bottom:14px; border-bottom:1px solid var(--line); }
+.spa-help-modal>header h2 { min-width:0; line-height:1.5; overflow-wrap:anywhere; }
+.spa-help-modal>header .button { flex:none; }
+.spa-help-body { padding-top:14px; line-height:1.8; overflow-wrap:anywhere; }
+.spa-help-body p { margin-bottom:12px; }
+.spa-help-body p:last-child { margin-bottom:0; }
+@media(pointer:coarse) { .button.help-trigger { width:28px; height:28px; min-width:28px; min-height:28px; } }
 .spa-server-toolbar { display:flex; align-items:flex-start; flex-wrap:wrap; gap:12px; border-bottom:1px solid var(--line); padding-bottom:12px; margin-bottom:16px; }
 .spa-server-toolbar>.spa-tabs { flex:1; min-width:0; margin:0; padding:0; border:0; }
 .spa-server-toolbar>.button,.spa-tabs>.spa-tab { min-height:38px; display:inline-flex; align-items:center; }
 .spa-content td .spa-server-actions { max-width:none; min-width:0; flex-wrap:nowrap; white-space:nowrap; }
 .spa-server-actions>.button,.spa-server-actions>a { min-height:34px; display:inline-flex; align-items:center; }
 .spa-server-actions>.danger-outline { margin-inline-start:6px; }
+
+.spa-content td .spa-token-actions { display:grid; grid-template-columns:repeat(3,max-content); gap:8px; max-width:none; align-items:stretch; }
+.spa-token-actions>.button { display:inline-flex; align-items:center; justify-content:center; min-height:36px; margin:0; }
+
+.spa-field[hidden] { display:none; }
+.spa-totp-qr { display:block; width:240px; max-width:100%; height:auto; background:white; margin:16px auto; border:8px solid white; }

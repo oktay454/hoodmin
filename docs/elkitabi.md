@@ -13,6 +13,7 @@ Hoodmin, VpnHood VPN ortamının yönetim panelidir. Genel amaçlı sunucu, sana
 7. [Ekip ve otomasyon](#ekip-ve-otomasyon)
 8. [Günlük işletim](#günlük-işletim)
 9. [Arayüz ve diller](#arayüz-ve-diller)
+10. [Hesap güvenliği: TOTP ve geçiş anahtarları](hesap-guvenligi.md)
 
 ## Kurulum ve ilk giriş
 
@@ -135,3 +136,15 @@ Arayüz `/` adresinde açılır. `/servers` sunucuları, `/access-keys` VPN anah
 ACME bütünleşmesinin teknik gerekçesi: [Yerleşik ACME istemcisi seçimi](acme-kitapligi.md).
 
 Erişim anahtarı oluşturduğunuzda her anahtarın adı, kimliği ve kopyalanabilir bağlantısı ayrı kartta gösterilir. Birden fazla anahtar için **Tüm anahtarları kopyala** kullanılabilir. Geçerli menü ve sunucu/grup sekmesi renk ve belirgin kenarlıkla işaretlenir.
+
+## Kayıt silme ve erişim kodları
+
+Erişim anahtarlarının **Sil** düğmesi ve toplu işlemlerde **Kalıcı sil** seçeneği vardır. Silme; erişim anahtarını, buna ait erişim kodlarını, cihaz kayıtlarını ve oturum geçmişini kalıcı kaldırır. Sunucu mevcut bağlantıyı sonraki oturum denetiminde sonlandırır. Kaydı saklayarak erişimi durdurmak için **İptal et** kullanın. Denetim kaydı korunur.
+
+**Erişim kodları** ayrı bir kullanım biçimidir. Kod, tek başına VPN sunucusunun adresini içermez. Önce aynı çalışma alanına ait uygun `vh://` VPN profilini istemciye ekleyin. İstemci/profil kod girişini destekliyorsa kodu o alana girin; bağlanılan sunucu hedef anahtarla aynı sunucuya veya izin verilen aynı gruba ait olmalıdır. Profilin istemci politikası ve uygulama özellikleri bu seçeneği sunmalıdır. Kod girişini desteklemeyen istemcide **Anahtarı göster** veya **İndir** kullanılır. Kodun hedef anahtarının kota, süre ve erişim sınırları uygulanır.
+
+Kod yalnız oluşturulduğunda gösterilir. Mevcut kod sayısı aynı pencerede görünür; **Tüm erişim kodlarını iptal et** yalnız o anahtara bağlı kodları geçersiz yapar, anahtarı silmez ve kurulmuş oturumları kapatmaz. Kullanıcı erişimini tamamen durdurmak için anahtarı iptal edin veya silin.
+
+Oluşturulan profiller, boş sunucu grupları, botlar ve bildirim kanalları ilgili listelerden silinebilir. Erişim profili silinince mevcut anahtarların uygulanmış politikaları korunur. Gruba bağlı sunucu profilini silmeden önce grupta **Bağımsız** seçin. Kullanıcı **Kaldır** işlemi bu çalışma alanı üyeliğini ve panel oturumlarını kaldırır; denetim geçmişi ve diğer alanlardaki üyelikleri korunur. Son etkin sahip/yönetici ve kendi üyeliğiniz korunur.
+
+Sertifikalarda **Sil** vardır. Sunucunun varsayılan veya son sertifikasını silmeden önce başka bir sertifikayı varsayılan yapın. Grup sertifikasını kaldırmak, daha önce üye sunuculara uygulanmış kopyaları silmez; yalnız grubun dağıtım kaydını kaldırır. Devam eden bildirim veya bağlı kaynaklar silmeyi engelliyorsa arayüz tamamlanması gereken adımı açıklar.

@@ -181,3 +181,6 @@ except urllib.error.HTTPError as error:
 	response = error
 with response:
 	check(response.status == 401, 'Deleted server agent credentials no longer authenticate')
+# The intentionally malformed key above belongs only to this FK-cleanup test.
+# Remove it after proving unrelated rows survived, before later vault-rotation tests.
+sql(f"DELETE FROM sessions WHERE tenant_id='{tenant}' AND token_id='{keep_token}';")

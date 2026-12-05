@@ -152,6 +152,8 @@ async fn require(
 }
 #[derive(Deserialize)]
 struct LoginForm {
+	#[serde(default)]
+	code: String,
 	email: String,
 	password: String,
 	#[serde(default)]
@@ -202,11 +204,12 @@ async fn login(
 			"Çok sayıda giriş denemesi. 10 dakika sonra yeniden deneyin.",
 		));
 	}
-	let account =
-		query("SELECT id,default_tenant_id,password_hash,active FROM accounts WHERE email=$1")
-			.bind(&address)
-			.fetch_optional(&state.store.pool)
-			.await?;
+	let account = query(
+		"SELECT id,default_tenant_id,password_hash,active,auth_version FROM accounts WHERE email=$1",
+	)
+	.bind(&address)
+	.fetch_optional(&state.store.pool)
+	.await?;
 	let hash = account
 		.as_ref()
 		.map(|a| a.get::<String, _>("password_hash"))
@@ -222,22 +225,46 @@ async fn login(
 	let account = account.ok_or(bad("Giriş bilgileri geçersiz."))?;
 	let id: Uuid = account.get("id");
 	let tenant: Uuid = account.get("default_tenant_id");
+	let mut tx = state.store.begin(tenant).await?;
+	if !account_security::verify_second(&state, &mut tx, id, &form.code).await? {
+		if form.code.is_empty() {
+			return Ok(axum::Json(json!({"mfa_required":true})).into_response());
+		}
+		return Err(bad("Doğrulama kodu veya kurtarma kodu geçersiz."));
+	}
+	tx.commit().await?;
+	finish_login(&state, id, address, tenant, account.get("auth_version")).await
+}
+async fn finish_login(
+	state: &WebState,
+	id: Uuid,
+	address: String,
+	tenant: Uuid,
+	version: Uuid,
+) -> Result<Response, PanelError> {
 	let token = auth::nonce();
 	let csrf = auth::nonce();
 	let mut tx = state.store.begin(tenant).await?;
+	query("SELECT id FROM accounts WHERE id=$1 AND active AND auth_version=$2 FOR SHARE")
+		.bind(id)
+		.bind(version)
+		.fetch_optional(&mut *tx)
+		.await?
+		.ok_or(bad("Giriş bilgileri değişti. Yeniden giriş yapın."))?;
 	let role: String =
 		query_scalar("SELECT role FROM memberships WHERE tenant_id=$1 AND account_id=$2")
 			.bind(tenant)
 			.bind(id)
-			.fetch_one(&mut *tx)
-			.await?;
+			.fetch_optional(&mut *tx)
+			.await?
+			.ok_or(bad("Çalışma alanı üyeliği bulunamadı."))?;
 	query("DELETE FROM web_sessions WHERE expires_at<=now()")
 		.execute(&mut *tx)
 		.await?;
 	query("INSERT INTO web_sessions(token_hash,tenant_id,account_id,csrf,expires_at) VALUES($1,$2,$3,$4,now()+interval '8 hours')")
 		.bind(Sha256::digest(token.as_bytes()).to_vec()).bind(tenant).bind(id).bind(&csrf).execute(&mut *tx).await?;
 	query("DELETE FROM login_attempts WHERE key=$1")
-		.bind(attempt_key)
+		.bind(Sha256::digest(format!("email:{address}").as_bytes()).to_vec())
 		.execute(&mut *tx)
 		.await?;
 	auth::audit(
@@ -1011,6 +1038,8 @@ async fn add_tokens(
 #[derive(Deserialize)]
 struct BulkForm {
 	#[serde(default)]
+	confirmed: bool,
+	#[serde(default)]
 	csrf: String,
 	ids: String,
 	action: String,
@@ -1051,6 +1080,17 @@ async fn bulk_tokens(
 		));
 	}
 	match form.action.as_str() {
+		"delete" => {
+			if !form.confirmed {
+				return Err(bad("Kalıcı silme işlemini onaylayın."));
+			}
+			removal::delete_tokens(&mut tx, user.tenant, &ids).await?;
+			query("DELETE FROM access_tokens WHERE tenant_id=$1 AND id=ANY($2)")
+				.bind(user.tenant)
+				.bind(&ids)
+				.execute(&mut *tx)
+				.await?;
+		}
 		"revoke" | "enable" => {
 			query("UPDATE access_tokens SET revoked=$3 WHERE tenant_id=$1 AND id=ANY($2)")
 				.bind(user.tenant)
@@ -1258,6 +1298,8 @@ async fn edit_user(
 #[derive(Deserialize)]
 struct PasswordForm {
 	#[serde(default)]
+	code: String,
+	#[serde(default)]
 	csrf: String,
 	current_password: String,
 	new_password: String,
@@ -1268,11 +1310,15 @@ async fn change_password(
 	Form(form): Form<PasswordForm>,
 ) -> Result<Response, PanelError> {
 	let user = require(&state, &headers, Some(&form.csrf), Permission::Read).await?;
-	let hash: String = query_scalar("SELECT password_hash FROM accounts WHERE id=$1")
+	if user.bot {
+		return Err(bad("Bu işlem insan hesabı oturumu gerektirir."));
+	}
+	account_security::rate(&state, &format!("security:{}", user.id), 20).await?;
+	let account = query("SELECT password_hash,auth_version FROM accounts WHERE id=$1")
 		.bind(user.id)
 		.fetch_one(&state.store.pool)
 		.await?;
-	if !auth::verify_password(form.current_password, hash).await {
+	if !auth::verify_password(form.current_password, account.get("password_hash")).await {
 		return Err(bad("Mevcut parola hatalı."));
 	}
 	let hash = tokio::task::spawn_blocking(move || auth::hash_password(&form.new_password))
@@ -1280,7 +1326,20 @@ async fn change_password(
 		.map_err(|_| bad("Parola işlenemedi."))?
 		.map_err(|_| bad("Parola 16–128 bayt olmalı."))?;
 	let mut tx = state.store.begin(user.tenant).await?;
-	query("UPDATE accounts SET password_hash=$2 WHERE id=$1")
+	query("SELECT id FROM accounts WHERE id=$1 AND active AND auth_version=$2 FOR UPDATE")
+		.bind(user.id)
+		.bind(account.get::<Uuid, _>("auth_version"))
+		.fetch_optional(&mut *tx)
+		.await?
+		.ok_or(bad("Giriş bilgileri değişti. Yeniden giriş yapın."))?;
+	if !account_security::verify_second(&state, &mut tx, user.id, &form.code).await? {
+		return Err(bad("Doğrulama kodu veya kurtarma kodu geçersiz."));
+	}
+	query("DELETE FROM auth_challenges WHERE account_id=$1")
+		.bind(user.id)
+		.execute(&mut *tx)
+		.await?;
+	query("UPDATE accounts SET password_hash=$2,auth_version=gen_random_uuid() WHERE id=$1")
 		.bind(user.id)
 		.bind(hash)
 		.execute(&mut *tx)
@@ -1720,16 +1779,17 @@ async fn create_access_code(
 		return Err(bad("Erişim kodu oluşturmayı onaylayın."));
 	}
 	let mut tx = state.store.begin(user.tenant).await?;
-	let exists: bool =
-		query_scalar("SELECT EXISTS(SELECT FROM access_tokens WHERE tenant_id=$1 AND id=$2)")
-			.bind(user.tenant)
-			.bind(id)
-			.fetch_one(&mut *tx)
-			.await?;
+	let exists: bool = query_scalar(
+		"SELECT EXISTS(SELECT FROM access_tokens WHERE tenant_id=$1 AND id=$2 AND NOT revoked)",
+	)
+	.bind(user.tenant)
+	.bind(id)
+	.fetch_one(&mut *tx)
+	.await?;
 	if !exists {
 		return Err(PanelError(StatusCode::NOT_FOUND, "Anahtar bulunamadı."));
 	}
-	let code = auth::nonce();
+	let code = crate::access_codes::generate();
 	query("INSERT INTO access_codes(tenant_id,token_id,code_hash) VALUES($1,$2,$3)")
 		.bind(user.tenant)
 		.bind(id)
@@ -2983,6 +3043,31 @@ fn management_api() -> Router<WebState> {
 		.route("/notifications/{id}", post(api_notification_save))
 		.route("/notifications/{id}/test", post(api_notification_test))
 		.route("/login", get(api_login_form).post(api_login))
+		.route(
+			"/login/passkey/start",
+			post(account_security::authentication_start),
+		)
+		.route(
+			"/login/passkey/finish",
+			post(account_security::authentication_finish),
+		)
+		.route("/account/security", get(account_security::status))
+		.route(
+			"/account/security/totp/{action}",
+			post(account_security::factor),
+		)
+		.route(
+			"/account/security/passkeys/start",
+			post(account_security::registration_start),
+		)
+		.route(
+			"/account/security/passkeys/finish",
+			post(account_security::registration_finish),
+		)
+		.route(
+			"/account/security/passkeys/{id}/remove",
+			post(account_security::passkey_remove),
+		)
 		.route("/me", get(api_me))
 		.route("/logout", post(api_logout))
 		.route("/password", post(api_password))
@@ -3050,6 +3135,15 @@ fn management_api() -> Router<WebState> {
 		)
 		.route("/tokens/{id}/details", post(api_token_details))
 		.route("/tokens/{id}/access-code", post(api_access_code))
+		.route(
+			"/tokens/{id}/access-codes/clear",
+			post(removal::clear_codes),
+		)
+		.route("/{resource}/{id}/remove", post(removal::remove))
+		.route(
+			"/{resource}/{id}/certificates/remove",
+			post(removal::certificate),
+		)
 		.route("/tokens/{id}/key", get(api_get_key))
 		.route("/tokens/{id}/download", get(api_download_key))
 		.route("/sessions", get(api_sessions))
@@ -3077,6 +3171,7 @@ fn management_api() -> Router<WebState> {
 		.route("/users/{id}", post(api_edit_user))
 		.route("/tenant", post(api_tenant))
 		.route("/integrations", get(api_integrations).post(api_integration))
+		.route("/integrations/remove", post(removal::integration))
 		.route("/bots", get(api_bots).post(api_add_bot))
 		.route("/bots/{id}/revoke", post(api_revoke_bot))
 		.layer(middleware::from_fn(api_json))
@@ -3121,7 +3216,7 @@ async fn api_list_result(
 			"SELECT jsonb_build_object('id',id,'name',name,'farm_id',farm_id,'paused',paused,'last_seen',last_seen,'config_code',config_code,'management',management,'status',status) AS item FROM servers WHERE tenant_id=$1 ORDER BY id LIMIT 101 OFFSET $2"
 		}
 		"tokens" => {
-			"SELECT jsonb_build_object('id',id,'name',name,'server_id',server_id,'farm_id',farm_id,'profile_id',profile_id,'policy',policy,'revoked',revoked,'sent',sent,'received',received,'cycle_sent',cycle_sent,'cycle_received',cycle_received,'expires_at',expires_at,'max_clients',max_clients,'max_traffic',max_traffic,'description',description,'group_name',group_name,'support_id',support_id,'customer_id',customer_id,'order_id',order_id) AS item FROM access_tokens WHERE tenant_id=$1 ORDER BY id LIMIT 101 OFFSET $2"
+			"SELECT jsonb_build_object('id',id,'name',name,'server_id',server_id,'farm_id',farm_id,'profile_id',profile_id,'policy',policy,'revoked',revoked,'sent',sent,'received',received,'cycle_sent',cycle_sent,'cycle_received',cycle_received,'expires_at',expires_at,'max_clients',max_clients,'max_traffic',max_traffic,'description',description,'group_name',group_name,'support_id',support_id,'customer_id',customer_id,'order_id',order_id,'access_code_count',(SELECT count(*) FROM access_codes c WHERE c.tenant_id=access_tokens.tenant_id AND c.token_id=access_tokens.id)) AS item FROM access_tokens WHERE tenant_id=$1 ORDER BY id LIMIT 101 OFFSET $2"
 		}
 		"sessions" => {
 			"SELECT jsonb_build_object('id',id,'server_id',server_id,'token_id',token_id,'created_at',created_at,'closed',closed,'decision',decision,'expires_at',expires_at,'country',metadata->>'clientCountry') AS item FROM sessions WHERE tenant_id=$1 ORDER BY id DESC LIMIT 101 OFFSET $2"
@@ -4103,3 +4198,9 @@ async fn api_me(State(state): State<WebState>, headers: HeaderMap) -> Response {
 		Ok(axum::Json(json!({"id":user.id,"tenant":user.tenant,"email":user.email,"role":user.role,"csrf":user.csrf,"bot":user.bot,"tenant_name":user.tenant_name})).into_response())
 	}.await)
 }
+
+#[path = "web_removal.rs"]
+mod removal;
+
+#[path = "web_account_security.rs"]
+mod account_security;

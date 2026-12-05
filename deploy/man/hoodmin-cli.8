@@ -1,4 +1,4 @@
-.TH HOODMIN-CLI 8 "2026-12-04" "Hoodmin 0.6.0" "System Administration"
+.TH HOODMIN-CLI 8 "2026-12-05" "Hoodmin 0.7.0" "System Administration"
 .SH NAME
 hoodmin-cli \- configure, maintain and manage Hoodmin
 .SH SYNOPSIS
@@ -27,6 +27,9 @@ service start|stop|restart|status|enable|disable: control the local service.
 upgrade [--watch|--status|--request|--wait SECONDS]: root-only resumable upgrade coordinator. Normally managed by hoodmin-upgrade.service and package postinst. SQL uses the native Rust driver; pg_dump is required for pre-migration backups.
 .br
 upgrade --configure: validate and save admin_url in the root-only /etc/hoodmin/upgrade.json. The URL must target the same application database. Optional --admin-url-file FILE imports a URL once; later upgrades do not read that source file. Local peer administration uses a null admin_url.
+auth-reset --email ADDRESS --confirmed: root-only emergency removal of TOTP, recovery codes, passkeys and sessions. The account password is retained and recovery is audited.
+.br
+api login --email ADDRESS --password-file FILE [--code-file FILE]: sign in with a current TOTP or one-time recovery code when required. Secret files must have mode 0600.
 .SH SECURITY
 TCP PostgreSQL connections require sslmode=verify-full.
 Read database URLs, passwords and bot tokens from private files instead of command arguments.

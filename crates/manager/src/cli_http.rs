@@ -23,6 +23,8 @@ enum Action {
 		email: String,
 		#[arg(long)]
 		password_file: PathBuf,
+		#[arg(long)]
+		code_file: Option<PathBuf>,
 	},
 	/// API yolunu oku; örnek: get /servers veya get /views/audit.
 	Get {
@@ -108,6 +110,7 @@ pub async fn run(options: Options) -> Result<()> {
 	if let Action::Login {
 		email,
 		password_file,
+		code_file,
 	} = &options.command
 	{
 		ensure!(
@@ -124,12 +127,17 @@ pub async fn run(options: Options) -> Result<()> {
 			cookie(&response, crate::auth::LOGIN_COOKIE).context("Giriş çerezi alınamadı.")?;
 		let body: Value = response.json().await?;
 		let password = crate::cli::read_secret(password_file)?;
+		let code = code_file
+			.as_ref()
+			.map(|p| crate::cli::read_secret(p))
+			.transpose()?
+			.unwrap_or_default();
 		let response = client
 			.post(endpoint(origin, "/login")?)
 			.header("Origin", origin)
 			.header("Accept", "application/json")
 			.header("Cookie", format!("{}={nonce}", crate::auth::LOGIN_COOKIE))
-			.json(&json!({"email":email,"password":password,"csrf":body["csrf"]}))
+			.json(&json!({"email":email,"password":password,"code":code,"csrf":body["csrf"]}))
 			.send()
 			.await?;
 		ensure!(
@@ -137,9 +145,15 @@ pub async fn run(options: Options) -> Result<()> {
 			"Giriş reddedildi: HTTP {}",
 			response.status()
 		);
-		let token = cookie(&response, crate::auth::COOKIE)
-			.filter(|s| !s.is_empty())
-			.context("Oturum oluşturulamadı.")?;
+		let token = cookie(&response, crate::auth::COOKIE).filter(|s| !s.is_empty());
+		if token.is_none() {
+			let body: Value = response.json().await?;
+			ensure!(
+				body["mfa_required"] != true,
+				"TOTP veya kurtarma kodu gerekli; --code-file ile 0600 izinli kod dosyası verin."
+			);
+		}
+		let token = token.context("Oturum oluşturulamadı.")?;
 		let me: Value = client
 			.get(endpoint(origin, "/me")?)
 			.header("Accept", "application/json")

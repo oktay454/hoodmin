@@ -18,3 +18,5 @@ Debian 13 amd64 ve VpnHood 9.0.856 doğrulama tabanıdır. Panel, resmî VpnHood
 ## Lisans
 
 Hoodmin özgür yazılımdır. GNU Genel Kamu Lisansı sürüm 3 veya seçiminize göre daha sonraki bir sürüm (`GPL-3.0-or-later`) ile lisanslanır. [Lisans metni](LICENSE).
+
+Hesap doğrulamasında TOTP, tek kullanımlık kurtarma kodları ve geçiş anahtarları desteklenir. [Hesap güvenliği kılavuzu](docs/hesap-guvenligi.md).

@@ -312,6 +312,11 @@ http {{
 	if result.returncode:
 		print(result.stderr[-2000:], flush=True)
 	check(result.returncode == 0, 'Server installation/certificate/removal integration')
+	for script in ['test_record_removal.py','test_account_security.py']:
+		result=subprocess.run(['python3',str(ROOT/'tests'/script)],env=regression_env,capture_output=True,text=True)
+		print(result.stdout,flush=True)
+		if result.returncode:print(result.stderr[-3000:],flush=True)
+		check(result.returncode==0,'Lifecycle/security integration: '+script)
 	for script in ([] if os.environ.get('HOODMIN_TEST_SKIP_REGRESSION') else ['test_operations.py']):
 		result = subprocess.run(['python3', str(ROOT / 'tests' / script)], env=regression_env, capture_output=True, text=True)
 		if result.returncode:

@@ -146,3 +146,9 @@ hoodmin-cli config show
 ```
 
 `true` Hoodmin’in `/usr/share/hoodmin/web/` dosyalarını sunmasını sağlar; `false` Nginx doğrudan sunumu içindir. Aynı makinede kopyalama gerekmez, ayrı makinede yalnız bu ağaç kopyalanır. İsteğe bağlı `--directory /MUTLAK/YOL` farklı statik kök seçer. `config set` bu tercihi korur. [Nginx yapılandırmaları](web-sunumu.md).
+
+## İki aşamalı giriş ve kurtarma
+
+TOTP açık insan hesabında `api login --email owner@example.com --password-file /root/password --code-file /root/code` kullanın. Kod dosyası 0600 izinli güncel TOTP veya tek kullanımlık kurtarma kodunu içerir. Kurulum anahtarı gönderilmez. Diğer güvenlik işlemleri ortak `api get/post` üzerinden yapılır; geçiş anahtarı kaydı/girişi WebAuthn destekleyen tarayıcı gerektirir.
+
+Tüm doğrulayıcılar kaybolduğunda root, `hoodmin-cli auth-reset --email owner@example.com --confirmed` ile hesabın TOTP, kurtarma, geçiş anahtarı ve oturum verilerini kaldırabilir. Parola korunur; işlem denetim kaydına yazılır. [Hesap güvenliği](hesap-guvenligi.md).

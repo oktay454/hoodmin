@@ -1,0 +1,1 @@
+kbkdf 0.1.0-rc.1 declares MIT OR Apache-2.0; this distribution uses the Apache-2.0 option. The published kbkdf archive omits license files. Standard Apache-2.0 text copied from hkdf in the same upstream workspace commit a163784aa7d04b9496e3fb7afb56ef8fdeb35512. Source: https://raw.githubusercontent.com/RustCrypto/KDFs/a163784aa7d04b9496e3fb7afb56ef8fdeb35512/hkdf/LICENSE-APACHE
